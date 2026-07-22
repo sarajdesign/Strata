@@ -1,0 +1,22 @@
+# Studio Roadmap
+
+## v0.1.0-alpha
+- CLI foundation
+- Command architecture
+
+## v0.2.0
+- Project initialization
+- studio.json
+- Status improvements
+
+## v0.3.0
+- Provider configuration
+
+## v0.4.0
+- Workspace awareness
+
+## v0.5.0
+- Figma connection
+
+## v0.6.0
+- First component translation
