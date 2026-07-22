@@ -34,6 +34,10 @@ Studio (ProjectName) >
 
 Selection menus use zero-based indexes. Interactive commands display `Press Esc to abort.`; pressing Escape cancels the command without making changes.
 
+## v0.4.0-alpha
+
+Studio stores the selected project for the launch directory in `.studio\workspace.json`. The selection is restored automatically when Studio starts again. `select .` and deletion of the active project clear the saved selection.
+
 ## Run
 
 ```powershell

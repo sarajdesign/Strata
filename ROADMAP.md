@@ -17,8 +17,8 @@
 - Interactive command cancellation
 - Empty prompt handling
 
-## v0.4.0
-- Workspace awareness
+## v0.4.0-alpha
+- Persistent workspace selection
 
 ## v0.5.0
 - Figma connection

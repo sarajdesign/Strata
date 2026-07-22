@@ -8,6 +8,8 @@ public static class ProjectWorkspace
 {
     public static string RootDirectory { get; } = Directory.GetCurrentDirectory();
 
+    private static string WorkspaceFilePath => Path.Combine(RootDirectory, ".studio", "workspace.json");
+
     public static string? SelectedProjectDirectory { get; private set; }
 
     public static string? SelectedProjectName { get; private set; }
@@ -44,6 +46,35 @@ public static class ProjectWorkspace
             item.Name.Equals(projectName, StringComparison.OrdinalIgnoreCase));
 
         return project is not null;
+    }
+
+    public static void RestoreSelection()
+    {
+        if (!File.Exists(WorkspaceFilePath))
+        {
+            return;
+        }
+
+        try
+        {
+            using JsonDocument workspaceDocument = JsonDocument.Parse(File.ReadAllText(WorkspaceFilePath));
+            string? selectedProject = workspaceDocument.RootElement
+                .TryGetProperty("selectedProject", out JsonElement selection)
+                ? selection.GetString()
+                : null;
+
+            if (!string.IsNullOrWhiteSpace(selectedProject)
+                && TryGetProject(selectedProject, out ProjectInfo? project))
+            {
+                SetSelectedProject(project!);
+                return;
+            }
+        }
+        catch (JsonException)
+        {
+        }
+
+        SelectRootDirectory();
     }
 
     public static bool PromptForProject()
@@ -89,14 +120,14 @@ public static class ProjectWorkspace
 
     public static void SelectProject(ProjectInfo project)
     {
-        SelectProject(project.DirectoryPath, project.Name);
+        SetSelectedProject(project);
+        SaveSelection(project.Name);
     }
 
     public static void SelectProject(string projectDirectory, string projectName)
     {
-        SelectedProjectDirectory = projectDirectory;
-        SelectedProjectName = projectName;
-        Directory.SetCurrentDirectory(projectDirectory);
+        SetSelectedProject(new ProjectInfo(projectName, string.Empty, projectDirectory));
+        SaveSelection(projectName);
     }
 
     public static void SelectRootDirectory()
@@ -104,5 +135,25 @@ public static class ProjectWorkspace
         SelectedProjectDirectory = null;
         SelectedProjectName = null;
         Directory.SetCurrentDirectory(RootDirectory);
+        SaveSelection(null);
+    }
+
+    private static void SetSelectedProject(ProjectInfo project)
+    {
+        SelectedProjectDirectory = project.DirectoryPath;
+        SelectedProjectName = project.Name;
+        Directory.SetCurrentDirectory(project.DirectoryPath);
+    }
+
+    private static void SaveSelection(string? selectedProject)
+    {
+        string workspaceDirectory = Path.GetDirectoryName(WorkspaceFilePath)!;
+        Directory.CreateDirectory(workspaceDirectory);
+
+        string workspaceJson = JsonSerializer.Serialize(
+            new { selectedProject },
+            new JsonSerializerOptions { WriteIndented = true });
+
+        File.WriteAllText(WorkspaceFilePath, workspaceJson);
     }
 }

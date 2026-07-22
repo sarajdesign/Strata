@@ -21,6 +21,7 @@ internal static class Program
     static void Main()
     {
         Console.Title = "Studio";
+        ProjectWorkspace.RestoreSelection();
 
         Console.WriteLine("Studio > Type \"help\" to view commands.");
 
