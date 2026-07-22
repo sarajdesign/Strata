@@ -12,9 +12,9 @@ public sealed class HelpCommand : Studio.ICommand
 
         Console.WriteLine("help");
         Console.WriteLine("init");
+        Console.WriteLine("select");
         Console.WriteLine("translate");
         Console.WriteLine("config");
-        Console.WriteLine("status");
         Console.WriteLine("preview");
         Console.WriteLine("view");
         Console.WriteLine("delete");

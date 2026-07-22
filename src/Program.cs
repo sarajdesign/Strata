@@ -9,9 +9,9 @@ internal static class Program
     {
         { "help", new HelpCommand() },
         { "init", new InitCommand() },
+        { "select", new SelectCommand() },
         { "translate", new TranslateCommand() },
         { "config", new ConfigCommand() },
-        { "status", new StatusCommand() },
         { "preview", new PreviewCommand() },
         { "view", new ViewCommand() },
         { "delete", new DeleteCommand() },
@@ -28,12 +28,24 @@ internal static class Program
 
         while (running)
         {
-            Console.Write("\nStudio > ");
+            string prompt = ProjectWorkspace.SelectedProjectName is null
+                ? "Studio > "
+                : $"Studio ({ProjectWorkspace.SelectedProjectName}) > ";
 
-            string? input = Console.ReadLine();
+            Console.Write(prompt);
 
-            if (string.IsNullOrWhiteSpace(input))
-                continue;
+            string? input;
+
+            do
+            {
+                input = ConsoleInput.ReadCommandLine();
+            }
+            while (input is not null && string.IsNullOrWhiteSpace(input));
+
+            if (input is null)
+            {
+                break;
+            }
 
             string[] parts = input.Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries);
 

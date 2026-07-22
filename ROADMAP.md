@@ -9,8 +9,13 @@
 - studio.json
 - Current project status
 
-## v0.3.0
-- Provider configuration
+## v0.3.0-alpha
+- Project configuration management
+- Project information view
+- Project selection
+- Project deletion
+- Interactive command cancellation
+- Empty prompt handling
 
 ## v0.4.0
 - Workspace awareness
