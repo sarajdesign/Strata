@@ -7,7 +7,7 @@
 ## v0.2.0
 - Project initialization
 - studio.json
-- Status improvements
+- Current project status
 
 ## v0.3.0
 - Provider configuration
