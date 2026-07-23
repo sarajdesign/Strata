@@ -55,33 +55,9 @@ public sealed class InitCommand : Studio.ICommand
 
     private static string? SelectTarget()
     {
-        while (true)
-        {
-            Console.WriteLine("Target");
-            Console.WriteLine("0 React");
-            Console.WriteLine("1 Framer");
-            Console.WriteLine("2 Webflow");
-            Console.Write("Target > ");
-
-            string? input = ConsoleInput.ReadLineOrAbort();
-
-            if (input is null)
-            {
-                return null;
-            }
-
-            switch (input.Trim())
-            {
-                case "0":
-                    return "React";
-                case "1":
-                    return "Framer";
-                case "2":
-                    return "Webflow";
-                default:
-                    Console.WriteLine("Invalid target. Enter 0, 1, or 2.");
-                    break;
-            }
-        }
+        Console.WriteLine("Target");
+        Console.WriteLine("Enter a number, type to search, or press Enter for default.");
+        var targets = new List<string> { "React", "Framer", "Webflow" };
+        return ConsoleInput.SelectFromList(targets, "React", "Target > ");
     }
 }

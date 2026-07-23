@@ -16,6 +16,7 @@ internal static class Program
         { "view", new ViewCommand() },
         { "delete", new DeleteCommand() },
         { "figma", new FigmaCommand() },
+        { "provider", new ProviderCommand() },
         { "exit", new ExitCommand() }
     };
 
@@ -23,6 +24,7 @@ internal static class Program
     {
         Console.Title = "Studio";
         ProjectWorkspace.RestoreSelection();
+        DotEnv.Load();
 
         Console.WriteLine("Studio > Type \"help\" to view commands.");
 
