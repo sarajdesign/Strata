@@ -21,6 +21,7 @@ public sealed class HelpCommand : Studio.ICommand
         Console.WriteLine("figma");
         Console.WriteLine("provider");
         Console.WriteLine("skill");
+        Console.WriteLine("rule");
         Console.WriteLine("exit");
 
         return true;

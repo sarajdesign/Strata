@@ -2,6 +2,7 @@ using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Studio.Tools;
 
 namespace Studio.Providers;
 
@@ -26,6 +27,14 @@ public abstract class ProviderBase : IProvider
     public virtual ProviderCapabilities Capabilities => ProviderCapabilities.None;
 
     public abstract Task<string> ChatAsync(string systemPrompt, string userMessage, string? model = null, CancellationToken ct = default);
+
+    public virtual Task<ChatResponse> ChatAsync(List<ChatMessage> messages, string? model, List<ToolDefinition>? tools, CancellationToken ct)
+    {
+        string system = messages.FirstOrDefault(m => m.Role == "system")?.Content ?? "";
+        string user = messages.LastOrDefault(m => m.Role == "user")?.Content ?? "";
+        return ChatAsync(system, user, model, ct)
+            .ContinueWith(t => new ChatResponse(t.Result, null), ct);
+    }
 
     protected double? ResolveTemperature() => ProjectWorkspace.SelectedTemperature;
     protected int? ResolveMaxTokens() => ProjectWorkspace.SelectedContextLimit;
@@ -58,6 +67,122 @@ public abstract class ProviderBase : IProvider
             .GetProperty("message")
             .GetProperty("content")
             .GetString() ?? string.Empty;
+    }
+
+    protected async Task<ChatResponse> SendOpenAiCompatibleWithToolsAsync(
+        string endpoint,
+        string model,
+        List<ChatMessage> messages,
+        List<ToolDefinition>? tools,
+        string? apiKey,
+        Dictionary<string, string>? extraHeaders,
+        CancellationToken ct)
+    {
+        using var client = new HttpClient();
+        if (!string.IsNullOrWhiteSpace(apiKey))
+            client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", apiKey);
+
+        if (extraHeaders is not null)
+        {
+            foreach (var h in extraHeaders)
+                client.DefaultRequestHeaders.Add(h.Key, h.Value);
+        }
+
+        var msgs = new List<object>();
+        foreach (var msg in messages)
+        {
+            if (msg.ToolCalls is not null && msg.ToolCalls.Count > 0)
+            {
+                msgs.Add(new
+                {
+                    role = msg.Role,
+                    content = msg.Content,
+                    tool_calls = msg.ToolCalls.Select(tc => new
+                    {
+                        id = tc.Id,
+                        type = "function",
+                        function = new
+                        {
+                            name = tc.Name,
+                            arguments = tc.Arguments
+                        }
+                    }).ToArray()
+                });
+            }
+            else if (msg.ToolCallId is not null)
+            {
+                msgs.Add(new
+                {
+                    role = msg.Role,
+                    tool_call_id = msg.ToolCallId,
+                    content = msg.Content
+                });
+            }
+            else
+            {
+                msgs.Add(new
+                {
+                    role = msg.Role,
+                    content = msg.Content
+                });
+            }
+        }
+
+        var body = new Dictionary<string, object?>
+        {
+            ["model"] = model,
+            ["messages"] = msgs,
+            ["temperature"] = ResolveTemperature(),
+            ["max_tokens"] = ResolveMaxTokens()
+        };
+
+        if (tools is not null && tools.Count > 0)
+        {
+            body["tools"] = tools.Select(t => new
+            {
+                type = "function",
+                function = new
+                {
+                    name = t.Name,
+                    description = t.Description,
+                    parameters = new
+                    {
+                        type = "object",
+                        properties = t.Parameters,
+                        required = t.Required
+                    }
+                }
+            }).ToArray();
+        }
+
+        string json = JsonSerializer.Serialize(body, JsonOptions);
+        using var httpContent = new StringContent(json, Encoding.UTF8, "application/json");
+        var response = await client.PostAsync(endpoint, httpContent, ct);
+        response.EnsureSuccessStatusCode();
+
+        using var doc = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(ct), cancellationToken: ct);
+        var choice = doc.RootElement.GetProperty("choices")[0];
+        var message = choice.GetProperty("message");
+
+        string? textContent = message.TryGetProperty("content", out var contentEl) && contentEl.ValueKind == JsonValueKind.String
+            ? contentEl.GetString()
+            : null;
+
+        List<ToolCall>? toolCalls = null;
+        if (message.TryGetProperty("tool_calls", out var tcEl) && tcEl.ValueKind == JsonValueKind.Array)
+        {
+            toolCalls = [];
+            foreach (var tc in tcEl.EnumerateArray())
+            {
+                toolCalls.Add(new ToolCall(
+                    tc.GetProperty("id").GetString()!,
+                    tc.GetProperty("function").GetProperty("name").GetString()!,
+                    tc.GetProperty("function").GetProperty("arguments").GetString()!
+                ));
+            }
+        }
+
+        return new ChatResponse(textContent, toolCalls);
     }
 
     protected async Task<string> SendAnthropicAsync(string endpoint, string model, string systemPrompt, string userMessage, CancellationToken ct)

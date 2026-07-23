@@ -1,6 +1,8 @@
 using Studio.Commands;
 using Studio.Providers;
+using Studio.Rules;
 using Studio.Skills;
+using Studio.Tools;
 
 namespace Studio;
 
@@ -19,6 +21,7 @@ internal static class Program
         { "figma", new FigmaCommand() },
         { "provider", new ProviderCommand() },
         { "skill", new SkillCommand() },
+        { "rule", new RuleCommand() },
         { "exit", new ExitCommand() }
     };
 
@@ -90,17 +93,53 @@ internal static class Program
 
         string? target = GetProjectTarget();
         var skills = SkillSelector.SelectForPrompt(userPrompt, target);
+        var rules = RuleEngine.BuildRuleSet(target);
         string systemPrompt = SkillSelector.BuildSystemPrompt(userPrompt, target, skills);
+        systemPrompt += RuleEngine.FormatRules(rules);
+        systemPrompt += ToolRegistry.FormatForSystemPrompt();
+
+        string model = ProjectWorkspace.SelectedProviderModel ?? provider.DefaultModel ?? "default";
+        var tools = ToolRegistry.GetAll().ToList();
+
+        var messages = new List<ChatMessage>
+        {
+            new("system", systemPrompt),
+            new("user", userPrompt)
+        };
 
         Console.WriteLine();
 
+        int maxIterations = 25;
+
         try
         {
-            string model = ProjectWorkspace.SelectedProviderModel ?? provider.DefaultModel ?? "default";
-            var cts = new CancellationTokenSource();
-            string response = provider.ChatAsync(systemPrompt, userPrompt, model, cts.Token)
-                .GetAwaiter().GetResult();
-            Console.WriteLine(response);
+            for (int iteration = 0; iteration < maxIterations; iteration++)
+            {
+                var cts = new CancellationTokenSource();
+                var response = provider.ChatAsync(messages, model, tools, cts.Token)
+                    .GetAwaiter().GetResult();
+
+                if (response.ToolCalls is not null && response.ToolCalls.Count > 0)
+                {
+                    messages.Add(new ChatMessage("assistant", response.Content, response.ToolCalls));
+
+                    foreach (var tc in response.ToolCalls)
+                    {
+                        Console.WriteLine($"  [{tc.Name}] {DescribeToolCall(tc)}");
+                        string result = ToolExecutor.Execute(tc);
+                        messages.Add(new ChatMessage("tool", result, ToolCallId: tc.Id));
+                    }
+                }
+                else
+                {
+                    if (!string.IsNullOrWhiteSpace(response.Content))
+                        Console.WriteLine(response.Content);
+                    break;
+                }
+            }
+
+            if (messages.Count(m => m.Role == "assistant") >= maxIterations)
+                Console.WriteLine("\nReached maximum iterations. Response truncated.");
         }
         catch (Exception ex)
         {
@@ -109,6 +148,28 @@ internal static class Program
 
         Console.WriteLine();
         return true;
+    }
+
+    private static string DescribeToolCall(ToolCall tc)
+    {
+        try
+        {
+            using var doc = System.Text.Json.JsonDocument.Parse(tc.Arguments);
+            var root = doc.RootElement;
+            if (tc.Name == "write" && root.TryGetProperty("filePath", out var fp))
+                return fp.GetString()!;
+            if (tc.Name == "edit" && root.TryGetProperty("filePath", out var efp))
+                return efp.GetString()!;
+            if (tc.Name == "read" && root.TryGetProperty("filePath", out var rfp))
+                return rfp.GetString()!;
+            if (tc.Name == "bash" && root.TryGetProperty("command", out var cmd))
+            {
+                string c = cmd.GetString()!;
+                return c.Length > 60 ? c[..57] + "..." : c;
+            }
+        }
+        catch { }
+        return tc.Name;
     }
 
     private static string? GetProjectTarget()
