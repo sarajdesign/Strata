@@ -1,0 +1,13 @@
+{
+  "name": "StudioCLI",
+  "id": "studiocli-dev",
+  "api": "1.0.0",
+  "main": "dist/code.js",
+  "ui": "dist/index.html",
+  "editorType": ["figma", "figjam"],
+  "documentAccess": "dynamic-page",
+  "networkAccess": {
+    "allowedDomains": ["*"],
+    "reasoning": "Local WebSocket relay on 127.0.0.1:3055 (the StudioCLI server on this machine)."
+  }
+}

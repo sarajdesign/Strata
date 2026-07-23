@@ -18,6 +18,7 @@ public sealed class HelpCommand : Studio.ICommand
         Console.WriteLine("preview");
         Console.WriteLine("view");
         Console.WriteLine("delete");
+        Console.WriteLine("figma");
         Console.WriteLine("exit");
 
         return true;

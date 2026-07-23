@@ -52,3 +52,10 @@ CodeCoverage/
 *.VisualState.xml
 TestResult.xml
 nunit-*.xml
+
+# Local state
+.studio/
+
+# Upstream references (not part of StudioCLI source)
+figwright-main/
+figwright-plugin-*/

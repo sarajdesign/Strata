@@ -1,0 +1,378 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1.0">
+<title>StudioCLI</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+  :root {
+    --bg: #2c2c2c; --fg: #ffffff; --muted: #a0a0a0;
+    --accent: #18a0fb; --danger: #f24822; --success: #1bc47d;
+    --surface: #383838; --border: #4d4d4d;
+  }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    font-size: 12px; color: var(--fg); background: var(--bg);
+    padding: 12px; overflow: hidden;
+    display: flex; flex-direction: column; height: 100vh;
+  }
+  .header { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; flex-shrink: 0; }
+  .title { font-size: 14px; font-weight: 600; }
+  .status-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; flex-shrink: 0; }
+  .status-dot.connected { background: var(--success); }
+  .status-dot.disconnected { background: var(--danger); }
+  .status-dot.connecting { background: var(--accent); animation: pulse 1s infinite; }
+  .status-dot.reconnecting { background: var(--accent); animation: pulse 0.5s infinite; }
+  @keyframes pulse { 0%,100% { opacity: 1; } 50% { opacity: 0.4; } }
+  .status-text { color: var(--muted); font-size: 11px; }
+  .reconnect-info { font-size: 10px; color: var(--accent); position: absolute; right: 12px; }
+  .scroll-area { flex: 1; overflow-y: auto; min-height: 0; padding-right: 4px; }
+  .section { margin-bottom: 10px; }
+  .section-header {
+    display: flex; align-items: center; gap: 4px; cursor: pointer;
+    font-size: 11px; font-weight: 500; color: var(--muted);
+    text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 6px;
+    user-select: none;
+  }
+  .section-header:hover { color: var(--fg); }
+  .section-header .arrow { transition: transform 0.2s; font-size: 10px; }
+  .section-header .arrow.collapsed { transform: rotate(-90deg); }
+  .section-title { font-size: 11px; font-weight: 500; color: var(--muted); text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 6px; }
+  .info-row { display: flex; justify-content: space-between; padding: 3px 0; font-size: 11px; }
+  .info-label { color: var(--muted); }
+  .info-value { color: var(--fg); max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .activity-list.collapsed { display: none; }
+  .activity-item { padding: 3px 6px; border-radius: 3px; font-size: 10px; color: var(--muted); cursor: default; }
+  .activity-item:hover { background: var(--surface); }
+  .activity-item .method { color: var(--accent); }
+  .activity-item .time { float: right; color: var(--muted); }
+  .btn {
+    padding: 4px 10px; border-radius: 4px; border: none; cursor: pointer;
+    font-size: 11px; font-weight: 500; transition: opacity 0.15s;
+  }
+  .btn:hover { opacity: 0.8; }
+  .btn:disabled { opacity: 0.4; cursor: not-allowed; }
+  .btn-primary { background: var(--accent); color: white; }
+  .btn-danger { background: var(--danger); color: white; }
+  .footer {
+    flex-shrink: 0; padding: 8px 0; position: relative;
+    border-top: 1px solid var(--border); display: flex; gap: 6px;
+    background: var(--bg); justify-content: center; align-items: center;
+  }
+  .badge { display: inline-block; padding: 1px 6px; border-radius: 3px; font-size: 10px; font-weight: 500; }
+  .badge-ok { background: var(--success); color: white; }
+  .badge-err { background: var(--danger); color: white; }
+</style>
+</head>
+<body>
+<div class="header">
+  <span class="status-dot disconnected" id="statusDot"></span>
+  <span class="title">StudioCLI</span>
+  <span class="status-text" id="statusText">Disconnected</span>
+</div>
+
+<div class="scroll-area">
+  <div class="section">
+    <div class="section-title">Connection</div>
+    <div class="info-row"><span class="info-label">Server</span><span class="info-value" id="serverInfo">ws://127.0.0.1:3055</span></div>
+    <div class="info-row"><span class="info-label">Version</span><span class="info-value" id="versionInfo">-</span></div>
+  </div>
+
+  <div class="section">
+    <div class="section-title">Context</div>
+    <div class="info-row"><span class="info-label">File</span><span class="info-value" id="fileName">-</span></div>
+    <div class="info-row"><span class="info-label">Page</span><span class="info-value" id="pageName">-</span></div>
+    <div class="info-row"><span class="info-label">Selection</span><span class="info-value" id="selectionCount">0 nodes</span></div>
+  </div>
+
+  <div class="section">
+    <div class="section-header" id="activityHeader">
+      <span class="arrow" id="activityArrow">&#9660;</span>
+      <span>Activity</span>
+    </div>
+    <div class="activity-list" id="activityList">
+      <div class="activity-item" style="color:var(--muted)">No activity yet</div>
+    </div>
+  </div>
+</div>
+
+<div class="footer">
+  <button class="btn btn-primary" id="connectBtn" onclick="connect()">Connect</button>
+  <button class="btn btn-danger" id="disconnectBtn" onclick="disconnect()" disabled>Disconnect</button>
+  <span class="reconnect-info" id="reconnectInfo"></span>
+</div>
+
+<script>
+const BRIDGE_TAG = '@studiocli/bridge';
+const RELAY_URL = 'ws://127.0.0.1:3055';
+const ACTIVITY_MAX = 30;
+const MAX_RECONNECT_ATTEMPTS = 10;
+const RECONNECT_BASE_DELAY = 1000;
+
+let ws = null;
+let sessionId = null;
+let reconnectTimer = null;
+let heartbeatTimer = null;
+let pingTimeoutTimer = null;
+let pendingPings = 0;
+let helloComplete = false;
+let pendingActivity = [];
+let reconnectAttempts = 0;
+let userDisconnect = false;
+const MAX_PINGS = 2;
+
+const $ = id => document.getElementById(id);
+const statusDot = $('statusDot');
+const statusText = $('statusText');
+const serverInfo = $('serverInfo');
+const versionInfo = $('versionInfo');
+const fileNameEl = $('fileName');
+const pageNameEl = $('pageName');
+const selectionCountEl = $('selectionCount');
+const activityList = $('activityList');
+const connectBtn = $('connectBtn');
+const disconnectBtn = $('disconnectBtn');
+const reconnectInfo = $('reconnectInfo');
+const activityHeader = $('activityHeader');
+const activityArrow = $('activityArrow');
+let activityCollapsed = false;
+
+activityHeader.addEventListener('click', () => {
+  activityCollapsed = !activityCollapsed;
+  activityList.classList.toggle('collapsed', activityCollapsed);
+  activityArrow.classList.toggle('collapsed', activityCollapsed);
+});
+
+function setStatus(state, text) {
+  statusDot.className = 'status-dot ' + state;
+  statusText.textContent = text;
+  connectBtn.disabled = state === 'connected' || state === 'connecting' || state === 'reconnecting';
+  disconnectBtn.disabled = state !== 'connected' && state !== 'reconnecting';
+  if (state === 'connected') {
+    reconnectAttempts = 0;
+    reconnectInfo.textContent = '';
+  }
+}
+
+function addActivity(method, status) {
+  const items = activityList.querySelectorAll('.activity-item:not(.empty)');
+  if (items.length >= ACTIVITY_MAX && items.length > 0) {
+    items[items.length - 1].remove();
+  }
+  const el = document.createElement('div');
+  el.className = 'activity-item';
+  const time = new Date().toLocaleTimeString();
+  el.innerHTML = `<span class="method">${method}</span> <span class="badge ${status === 'ok' ? 'badge-ok' : 'badge-err'}">${status}</span> <span class="time">${time}</span>`;
+  activityList.insertBefore(el, activityList.firstChild);
+  const empty = activityList.querySelector('.empty');
+  if (empty) empty.remove();
+}
+
+function updateContext(fileName, pageName, selection) {
+  fileNameEl.textContent = fileName || '-';
+  pageNameEl.textContent = pageName || '-';
+  selectionCountEl.textContent = selection ? selection.length + ' nodes' : '0 nodes';
+}
+
+function newId() {
+  try { return crypto.randomUUID(); }
+  catch (e) { return 'id-' + Date.now() + '-' + Math.random().toString(36).slice(2); }
+}
+
+function sendEnvelope(env) {
+  if (!ws || ws.readyState !== WebSocket.OPEN) return;
+  ws.send(JSON.stringify(env));
+}
+
+function sendHello() {
+  sendEnvelope({
+    v: '0.1.0', id: newId(), ts: Date.now(), sessionId: sessionId || '',
+    kind: 'req', method: '$hello',
+    params: { clientType: 'plugin', clientVersion: '0.1.0', protocolVersion: '0.1.0' }
+  });
+}
+
+function sendActivity() {
+  const env = {
+    v: '0.1.0', id: newId(), ts: Date.now(), sessionId: sessionId || '',
+    kind: 'evt', method: '$activity',
+    params: {
+      fileName: fileNameEl.textContent === '-' ? '' : fileNameEl.textContent,
+      pageId: '', pageName: pageNameEl.textContent === '-' ? '' : pageNameEl.textContent
+    }
+  };
+  sendEnvelope(env);
+}
+
+function sendPing() {
+  pendingPings++;
+  if (pendingPings > MAX_PINGS) {
+    addActivity('heartbeat', 'err');
+    disconnect();
+    return;
+  }
+  sendEnvelope({
+    v: '0.1.0', id: newId(), ts: Date.now(), sessionId: sessionId || '',
+    kind: 'req', method: '$ping'
+  });
+}
+
+function startHeartbeat() {
+  stopHeartbeat();
+  heartbeatTimer = setInterval(sendPing, 15000);
+}
+
+function stopHeartbeat() {
+  if (heartbeatTimer) { clearInterval(heartbeatTimer); heartbeatTimer = null; }
+  if (pingTimeoutTimer) { clearTimeout(pingTimeoutTimer); pingTimeoutTimer = null; }
+  pendingPings = 0;
+}
+
+function scheduleReconnect() {
+  if (userDisconnect || reconnectAttempts >= MAX_RECONNECT_ATTEMPTS) return;
+  reconnectAttempts++;
+  const delay = Math.min(RECONNECT_BASE_DELAY * Math.pow(2, reconnectAttempts - 1), 30000);
+  setStatus('reconnecting', `Reconnecting in ${Math.round(delay / 1000)}s`);
+  reconnectInfo.textContent = `attempt ${reconnectAttempts}/${MAX_RECONNECT_ATTEMPTS}`;
+  reconnectTimer = setTimeout(() => connect(true), delay);
+}
+
+function connect(isReconnect) {
+  if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+  if (ws) { userDisconnect = true; ws.close(); ws = null; }
+  userDisconnect = false;
+
+  setStatus('connecting', isReconnect ? 'Reconnecting...' : 'Connecting...');
+
+  try {
+    ws = new WebSocket(RELAY_URL);
+  } catch (e) {
+    setStatus('disconnected', 'Connection failed');
+    addActivity('connect', 'err');
+    scheduleReconnect();
+    return;
+  }
+
+  ws.onopen = () => {
+    sessionId = newId();
+    sendHello();
+  };
+
+  ws.onmessage = (event) => {
+    let env;
+    try { env = JSON.parse(event.data); } catch (e) { return; }
+
+    if (env.kind === 'res' && env.method === '$hello') {
+      pendingPings = 0;
+      helloComplete = true;
+      setStatus('connected', 'Connected');
+      versionInfo.textContent = env.result ? (env.result.serverVersion || '-') : '-';
+      if (env.result && env.result.sessionId) sessionId = env.result.sessionId;
+
+      for (const act of pendingActivity) {
+        sendEnvelope(act);
+      }
+      pendingActivity = [];
+
+      parent.postMessage({ pluginMessage: { tag: BRIDGE_TAG, kind: 'control', action: 'refresh-context' } }, '*');
+
+      startHeartbeat();
+      addActivity('$hello', 'ok');
+      return;
+    }
+
+    if (env.kind === 'res' && env.method === '$ping') {
+      pendingPings = 0;
+      return;
+    }
+
+    if (env.kind === 'req' && env.method === '$ping') {
+      sendEnvelope({
+        v: '0.1.0', id: env.id, ts: Date.now(), sessionId: sessionId || '',
+        kind: 'res', result: { ok: true }
+      });
+      return;
+    }
+
+    if (env.kind === 'req') {
+      const msg = {
+        tag: BRIDGE_TAG, kind: 'tool-call',
+        id: env.id, method: env.method, params: env.params
+      };
+      parent.postMessage({ pluginMessage: msg }, '*');
+    }
+  };
+
+  ws.onclose = () => {
+    stopHeartbeat();
+    helloComplete = false;
+    pendingActivity = [];
+    if (sessionId && !userDisconnect) addActivity('disconnect', 'err');
+    setStatus('disconnected', userDisconnect ? 'Disconnected' : 'Connection lost');
+    ws = null;
+    if (!userDisconnect) scheduleReconnect();
+  };
+
+  ws.onerror = () => {
+    setStatus('disconnected', 'Connection error');
+    addActivity('connect', 'err');
+  };
+}
+
+function disconnect() {
+  userDisconnect = true;
+  if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+  stopHeartbeat();
+  if (ws) { ws.close(); ws = null; }
+  setStatus('disconnected', 'Disconnected');
+  reconnectInfo.textContent = '';
+  sessionId = null;
+}
+
+// Listen for sandbox responses
+window.addEventListener('message', (event) => {
+  const msg = event.data && event.data.pluginMessage;
+  if (!msg || msg.tag !== BRIDGE_TAG) return;
+
+  if (msg.kind === 'tool-result') {
+    sendEnvelope({
+      v: '0.1.0', id: msg.id, ts: Date.now(), sessionId: sessionId || '',
+      kind: 'res', result: msg.result
+    });
+    addActivity(msg.method || 'tool', 'ok');
+  }
+
+  if (msg.kind === 'tool-error') {
+    sendEnvelope({
+      v: '0.1.0', id: msg.id, ts: Date.now(), sessionId: sessionId || '',
+      kind: 'err', error: { code: msg.code, message: msg.message }
+    });
+    addActivity(msg.method || 'tool', 'err');
+  }
+
+  if (msg.kind === 'context') {
+    updateContext(msg.fileName, msg.pageName, msg.selection);
+    // Send activity event now if connected, or queue it for when handshake completes
+    if (helloComplete && ws && ws.readyState === WebSocket.OPEN) {
+      sendActivity();
+    } else {
+      // Store activity for later dispatch once handshake completes
+      const act = {
+        v: '0.1.0', id: newId(), ts: Date.now(), sessionId: sessionId || '',
+        kind: 'evt', method: '$activity',
+        params: {
+          fileName: msg.fileName || '',
+          pageId: '', pageName: msg.pageName || ''
+        }
+      };
+      pendingActivity.push(act);
+    }
+  }
+});
+
+// Auto-connect on load
+connect();
+</script>
+</body>
+</html>

@@ -15,6 +15,7 @@ internal static class Program
         { "preview", new PreviewCommand() },
         { "view", new ViewCommand() },
         { "delete", new DeleteCommand() },
+        { "figma", new FigmaCommand() },
         { "exit", new ExitCommand() }
     };
 
