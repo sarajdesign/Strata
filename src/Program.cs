@@ -94,6 +94,39 @@ internal static class Program
         string? target = GetProjectTarget();
         var skills = SkillSelector.SelectForPrompt(userPrompt, target);
         var rules = RuleEngine.BuildRuleSet(target);
+
+        if (skills.Count == 0)
+        {
+            var discovered = SkillDiscoverer.SearchAndPrompt(userPrompt);
+            if (discovered.Count > 0)
+            {
+                Console.WriteLine($"\nFound {discovered.Count} relevant skills on skills.sh:\n");
+                for (int i = 0; i < discovered.Count; i++)
+                {
+                    var s = discovered[i];
+                    Console.WriteLine($"  {i}. {s.Package} ({s.Installs} installs)");
+                }
+                Console.WriteLine("\nEnter numbers to install (comma-separated), or press Enter to skip.");
+                Console.Write("Install > ");
+                string? input = ConsoleInput.ReadLineOrAbort();
+                if (input is not null)
+                {
+                    foreach (string part in input.Split(',', StringSplitOptions.RemoveEmptyEntries))
+                    {
+                        if (int.TryParse(part.Trim(), out int idx) && idx >= 0 && idx < discovered.Count)
+                        {
+                            Console.Write($"  Installing {discovered[idx].Package}... ");
+                            if (SkillDiscoverer.InstallAndImport(discovered[idx]))
+                                Console.WriteLine("done.");
+                            else
+                                Console.WriteLine("failed.");
+                        }
+                    }
+                }
+                skills = SkillSelector.SelectForPrompt(userPrompt, target);
+            }
+        }
+
         string systemPrompt = SkillSelector.BuildSystemPrompt(userPrompt, target, skills);
         systemPrompt += RuleEngine.FormatRules(rules);
         systemPrompt += ToolRegistry.FormatForSystemPrompt();

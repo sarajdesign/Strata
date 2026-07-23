@@ -19,7 +19,13 @@ public sealed class SkillCommand : ICommand
         if (args[0].Equals("validate", StringComparison.OrdinalIgnoreCase))
             return ValidateSkills();
 
-        Console.WriteLine("Usage: skill [list|view <name>|validate]");
+        if (args[0].Equals("discover", StringComparison.OrdinalIgnoreCase) && args.Length > 1)
+            return DiscoverSkills(string.Join(' ', args.Skip(1)));
+
+        if (args[0].Equals("install", StringComparison.OrdinalIgnoreCase) && args.Length > 1)
+            return InstallSkill(string.Join(' ', args.Skip(1)));
+
+        Console.WriteLine("Usage: skill [list|view <name>|validate|discover <query>|install <package>]");
         return true;
     }
 
@@ -272,6 +278,69 @@ public sealed class SkillCommand : ICommand
 
         foreach (string issue in issues)
             errors.Add($"{label}: {issue}");
+    }
+
+    private static bool DiscoverSkills(string query)
+    {
+        Console.WriteLine($"Searching skills.sh for '{query}'...");
+        var results = SkillDiscoverer.Search(query);
+
+        if (results.Count == 0)
+        {
+            Console.WriteLine("No skills found.");
+            return true;
+        }
+
+        Console.WriteLine($"\nFound {results.Count} skills:\n");
+
+        for (int i = 0; i < results.Count; i++)
+        {
+            var s = results[i];
+            string desc = s.Description.Length > 50 ? s.Description[..50] + "..." : s.Description;
+            Console.WriteLine($"  {i}. {s.Package} ({s.Installs} installs)");
+            if (!string.IsNullOrWhiteSpace(desc))
+                Console.WriteLine($"     {desc}");
+        }
+
+        Console.WriteLine("\nEnter a number to install, or press Enter to cancel.");
+        Console.Write("Install > ");
+
+        string? input = ConsoleInput.ReadLineOrAbort();
+        if (input is null || string.IsNullOrWhiteSpace(input.Trim()))
+            return true;
+
+        if (int.TryParse(input.Trim(), out int index) && index >= 0 && index < results.Count)
+        {
+            var selected = results[index];
+            Console.WriteLine($"Installing {selected.Package}...");
+            if (SkillDiscoverer.InstallAndImport(selected))
+            {
+                Console.WriteLine($"Installed skill '{selected.Name}'.");
+                SkillLoader.Invalidate();
+            }
+            else
+            {
+                Console.WriteLine("Failed to install skill.");
+            }
+        }
+
+        return true;
+    }
+
+    private static bool InstallSkill(string package)
+    {
+        Console.WriteLine($"Installing {package}...");
+        var skill = new DiscoveredSkill(package, package.Contains('@') ? package.Split('@')[1] : package, "", 0);
+        if (SkillDiscoverer.InstallAndImport(skill))
+        {
+            Console.WriteLine($"Installed skill '{skill.Name}'.");
+            SkillLoader.Invalidate();
+        }
+        else
+        {
+            Console.WriteLine("Failed to install skill.");
+        }
+        return true;
     }
 
     private static string FormatList(List<string> items) =>
