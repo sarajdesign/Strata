@@ -5,6 +5,8 @@ namespace Studio.Commands;
 
 public sealed class ProviderCommand : ICommand
 {
+    private sealed record ModelInfo(string Id, bool IsFree);
+
     public string Name => "provider";
 
     public bool Execute(string[] args)
@@ -166,29 +168,32 @@ public sealed class ProviderCommand : ICommand
             Console.WriteLine();
         }
 
-        // Step: API Endpoint
-        Console.WriteLine($"Step {step++}: API Endpoint");
-        string defaultEndpoint = ProjectWorkspace.SelectedProviderEndpoint ?? provider.DefaultEndpoint;
-        if (isCustom && string.IsNullOrWhiteSpace(defaultEndpoint))
-            Console.Write("Endpoint > ");
-        else
-            Console.Write($"Endpoint ({defaultEndpoint}) > ");
-
-        string? endpointInput = ConsoleInput.ReadLineOrAbort();
-        if (endpointInput is null) return true;
-
-        string endpointTrimmed = endpointInput.Trim();
-        if (endpointTrimmed.Length > 0)
+        // Step: API Endpoint (custom providers only)
+        if (isCustom)
         {
-            ProjectWorkspace.SelectedProviderEndpoint = endpointTrimmed;
-            Console.WriteLine($"Endpoint set to {endpointTrimmed}.");
+            Console.WriteLine($"Step {step++}: API Endpoint");
+            string defaultEndpoint = ProjectWorkspace.SelectedProviderEndpoint ?? provider.DefaultEndpoint;
+            if (string.IsNullOrWhiteSpace(defaultEndpoint))
+                Console.Write("Endpoint > ");
+            else
+                Console.Write($"Endpoint ({defaultEndpoint}) > ");
+
+            string? endpointInput = ConsoleInput.ReadLineOrAbort();
+            if (endpointInput is null) return true;
+
+            string endpointTrimmed = endpointInput.Trim();
+            if (endpointTrimmed.Length > 0)
+            {
+                ProjectWorkspace.SelectedProviderEndpoint = endpointTrimmed;
+                Console.WriteLine($"Endpoint set to {endpointTrimmed}.");
+            }
+            else
+            {
+                ProjectWorkspace.SelectedProviderEndpoint = null;
+                Console.WriteLine("Using default endpoint.");
+            }
+            Console.WriteLine();
         }
-        else
-        {
-            ProjectWorkspace.SelectedProviderEndpoint = null;
-            Console.WriteLine("Using default endpoint.");
-        }
-        Console.WriteLine();
 
         // Step: API Key
         Console.WriteLine($"Step {step++}: API Key");
@@ -225,27 +230,30 @@ public sealed class ProviderCommand : ICommand
             Console.WriteLine($"Step {step++}: Select Model");
             Console.WriteLine("Enter a number, type to search, or press Enter for default.");
 
-            string? selectedModel = ConsoleInput.SelectFromList(allModels, currentModel, "Model > ");
-            if (selectedModel is null) return true;
+            var modelDisplay = allModels.Select(FormatModelDisplay).ToList();
+            string? selectedDisplay = ConsoleInput.SelectFromList(modelDisplay, currentModel, "Model > ");
+            if (selectedDisplay is null) return true;
 
+            string selectedModel = StripFreeTag(selectedDisplay);
             Console.WriteLine($"Model set to {selectedModel}.");
             Console.WriteLine();
 
             // Step: Select Variant
             var variants = allModels
-                .Where(m => m.StartsWith(selectedModel + "-", StringComparison.OrdinalIgnoreCase)
-                    && !m.Equals(selectedModel, StringComparison.OrdinalIgnoreCase))
+                .Where(m => m.Id.StartsWith(selectedModel + "-", StringComparison.OrdinalIgnoreCase)
+                    && !m.Id.Equals(selectedModel, StringComparison.OrdinalIgnoreCase))
                 .ToList();
 
             if (variants.Count > 0)
             {
                 Console.WriteLine($"Step {step++}: Select Variant");
                 Console.WriteLine("Enter a number, type to search, or press Enter to skip.");
-                string? variantPick = ConsoleInput.SelectFromList(variants, prompt: "Variant > ", allowSkip: true);
+                var variantDisplay = variants.Select(FormatModelDisplay).ToList();
+                string? variantPick = ConsoleInput.SelectFromList(variantDisplay, prompt: "Variant > ", allowSkip: true);
                 if (variantPick is null) return true;
                 if (variantPick != "\0")
                 {
-                    selectedModel = variantPick;
+                    selectedModel = StripFreeTag(variantPick);
                     Console.WriteLine($"Variant set to {selectedModel}.");
                 }
                 else
@@ -434,7 +442,7 @@ public sealed class ProviderCommand : ICommand
         return true;
     }
 
-    private static List<string>? TryFetchModels(string? endpoint, string? apiKey)
+    private static List<ModelInfo>? TryFetchModels(string? endpoint, string? apiKey)
     {
         if (string.IsNullOrWhiteSpace(endpoint))
             return null;
@@ -458,10 +466,24 @@ public sealed class ProviderCommand : ICommand
             using var doc = JsonDocument.Parse(json);
             if (doc.RootElement.TryGetProperty("data", out JsonElement data))
             {
-                var models = new List<string>();
+                var models = new List<ModelInfo>();
                 foreach (var item in data.EnumerateArray())
-                    if (item.TryGetProperty("id", out JsonElement id))
-                        models.Add(id.GetString()!);
+                {
+                    if (!item.TryGetProperty("id", out JsonElement id)) continue;
+
+                    bool isFree = false;
+                    if (item.TryGetProperty("pricing", out JsonElement pricing))
+                    {
+                        string prompt = pricing.TryGetProperty("prompt", out JsonElement p) ? p.GetString()! : "0";
+                        string completion = pricing.TryGetProperty("completion", out JsonElement c) ? c.GetString()! : "0";
+                        string request = pricing.TryGetProperty("request", out JsonElement r) ? r.GetString()! : "0";
+                        double discount = pricing.TryGetProperty("discount", out JsonElement d) ? d.GetDouble() : 0;
+
+                        isFree = discount == 1.0 || (prompt == "0" && completion == "0" && request == "0");
+                    }
+
+                    models.Add(new ModelInfo(id.GetString()!, isFree));
+                }
                 return models.Count > 0 ? models : null;
             }
         }
@@ -471,4 +493,12 @@ public sealed class ProviderCommand : ICommand
 
         return null;
     }
+
+    private static string FormatModelDisplay(ModelInfo model) =>
+        model.IsFree ? $"{model.Id} [FREE]" : model.Id;
+
+    private static string StripFreeTag(string display) =>
+        display.EndsWith(" [FREE]", StringComparison.Ordinal)
+            ? display[..^" [FREE]".Length]
+            : display;
 }
