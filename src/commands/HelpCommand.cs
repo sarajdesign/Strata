@@ -20,6 +20,7 @@ public sealed class HelpCommand : Studio.ICommand
         Console.WriteLine("delete");
         Console.WriteLine("figma");
         Console.WriteLine("provider");
+        Console.WriteLine("skill");
         Console.WriteLine("exit");
 
         return true;
