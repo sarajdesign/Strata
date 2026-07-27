@@ -43,7 +43,7 @@ public sealed class ScaffoldCommand : ICommand
         return template switch
         {
             "vite" => ScaffoldVite(baseDir, subTemplate ?? "react-ts"),
-            "react" => ScaffoldVite(baseDir, "react-ts"),
+            "code" => ScaffoldVite(baseDir, "react-ts"),
             "nextjs" => ScaffoldNextJs(baseDir),
             "node" => ScaffoldNode(baseDir),
             _ => throw new ArgumentException($"Unknown template '{template}'. Use 'scaffold list' to see available templates.")

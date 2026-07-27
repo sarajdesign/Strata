@@ -53,9 +53,9 @@ public sealed class InitCommand : Studio.ICommand
         if (!Figma.FigmaBridge.IsRunning)
             Figma.FigmaBridge.GetActiveSessionId();
 
-        if (target.Equals("React", StringComparison.OrdinalIgnoreCase))
+        if (target.Equals("Code", StringComparison.OrdinalIgnoreCase))
         {
-            Console.WriteLine("Scaffolding Vite + React + TypeScript base template...");
+            Console.WriteLine("Scaffolding Vite + TypeScript base template...");
             ScaffoldCommand.ScaffoldVite(projectDirectory, "react-ts");
         }
 
@@ -67,7 +67,7 @@ public sealed class InitCommand : Studio.ICommand
     {
         Console.WriteLine("Target");
         Console.WriteLine("Enter a number, type to search, or press Enter for default.");
-        var targets = new List<string> { "React", "Framer", "Webflow" };
-        return ConsoleInput.SelectFromList(targets, "React", "Target > ");
+        var targets = new List<string> { "Code", "Framer", "Webflow" };
+        return ConsoleInput.SelectFromList(targets, "Code", "Target > ");
     }
 }

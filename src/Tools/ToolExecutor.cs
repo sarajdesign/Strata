@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
+using Studio.Adapters;
 using Studio.Indexer;
 using Studio.Logging;
 using Studio.Skills;
@@ -31,6 +32,8 @@ public static class ToolExecutor
                 "figma_get_design" => ExecuteFigmaGetDesign(call.Arguments),
                 "search_decisions" => ExecuteSearchDecisions(call.Arguments),
                 "request_decision" => ExecuteRequestDecision(call.Arguments),
+                "adapter_info" => ExecuteAdapterInfo(call.Arguments),
+                "adapter_scaffold" => ExecuteAdapterScaffold(call.Arguments),
                 _ => $"Unknown tool: {call.Name}"
             };
             sw.Stop();
@@ -604,6 +607,82 @@ public static class ToolExecutor
         }
 
         return kept.Count > 0 ? string.Join("-", kept) : Guid.NewGuid().ToString("N")[..8];
+    }
+
+    private static string ExecuteAdapterInfo(string argsJson)
+    {
+        string? projectTarget = AdapterRegistry.GetProjectTarget();
+        using var doc = JsonDocument.Parse(argsJson);
+        string target = doc.RootElement.GetProperty("target").GetString() ?? "";
+
+        var adapter = AdapterRegistry.Get(target);
+        if (adapter is null)
+            return $"No adapter found for '{target}'.";
+
+        if (!string.Equals(projectTarget, "Code", StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(target, projectTarget, StringComparison.OrdinalIgnoreCase))
+            return $"Adapter '{target}' is not available in this workspace.";
+
+        if (string.Equals(projectTarget, "Code", StringComparison.OrdinalIgnoreCase) &&
+            adapter.TargetName != "code" &&
+            !adapter.Aliases.Contains("code"))
+            return $"Adapter '{target}' is not available in Code workspaces.";
+
+        var sb = new StringBuilder();
+        sb.AppendLine($"Adapter: {adapter.DisplayName}");
+        sb.AppendLine($"Target:  {adapter.TargetName}");
+
+        if (adapter.Aliases.Count > 0)
+            sb.AppendLine($"Aliases: {string.Join(", ", adapter.Aliases)}");
+
+        sb.AppendLine($"Features: {string.Join(", ", adapter.SupportedFeatures)}");
+        sb.AppendLine();
+        sb.AppendLine("Conventions:");
+        sb.AppendLine(adapter.GetSystemPromptExtension().Trim());
+
+        return sb.ToString();
+    }
+
+    private static string ExecuteAdapterScaffold(string argsJson)
+    {
+        string? projectTarget = AdapterRegistry.GetProjectTarget();
+
+        using var doc = JsonDocument.Parse(argsJson);
+        string target = doc.RootElement.GetProperty("target").GetString() ?? "";
+        string projectName = doc.RootElement.GetProperty("projectName").GetString() ?? "";
+
+        if (!string.Equals(projectTarget, target, StringComparison.OrdinalIgnoreCase))
+            return $"Scaffolding for '{target}' is not available in this workspace.";
+
+        if (string.Equals(projectTarget, "Code", StringComparison.OrdinalIgnoreCase) &&
+            !string.Equals(target, "code", StringComparison.OrdinalIgnoreCase) &&
+            !new[] { "code", "vite", "react", "react-ts", "nextjs", "next", "vue", "vue3", "svelte", "svelte5" }.Contains(target, StringComparer.OrdinalIgnoreCase))
+            return $"Scaffolding for '{target}' is not available in Code workspaces.";
+
+        string outputDir;
+        if (doc.RootElement.TryGetProperty("outputDir", out var dirEl) && dirEl.ValueKind == JsonValueKind.String)
+            outputDir = dirEl.GetString() ?? ProjectWorkspace.SelectedProjectDirectory ?? ".";
+        else
+            outputDir = ProjectWorkspace.SelectedProjectDirectory ?? ".";
+
+        var adapter = AdapterRegistry.Get(target);
+        if (adapter is null)
+            return $"No adapter found for '{target}'.";
+
+        var files = adapter.GetScaffoldFiles(projectName);
+        if (files.Count == 0)
+            return $"No scaffold files available for {adapter.DisplayName}.";
+
+        int created = 0;
+        foreach (var (relativePath, content) in files)
+        {
+            string fullPath = Path.Combine(outputDir, relativePath);
+            Directory.CreateDirectory(Path.GetDirectoryName(fullPath)!);
+            File.WriteAllText(fullPath, content);
+            created++;
+        }
+
+        return $"Created {created} scaffold files for {adapter.DisplayName} in {outputDir}.";
     }
 
     public static void KillBackgroundProcesses()

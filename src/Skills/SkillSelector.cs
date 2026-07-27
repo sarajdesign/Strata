@@ -1,3 +1,4 @@
+using Studio.Adapters;
 using Studio.Logging;
 
 namespace Studio.Skills;
@@ -77,6 +78,7 @@ public static class SkillSelector
         }
 
         sb.AppendLine(WorkspaceTree.GetTree(maxDepth: 3));
+        sb.AppendLine(AdapterRegistry.FormatForSystemPrompt(target));
         sb.Append(BuildSkillsListing(registry, 5));
 
         return sb.ToString();
@@ -103,6 +105,7 @@ public static class SkillSelector
         }
 
         sb.AppendLine(WorkspaceTree.GetTree(maxDepth: 3));
+        sb.AppendLine(AdapterRegistry.FormatForSystemPrompt(target));
         sb.Append(BuildSkillsListing(registry, MaxSkillsInPrompt));
 
         return sb.ToString();
@@ -130,8 +133,11 @@ public static class SkillSelector
         }
 
         sb.AppendLine(WorkspaceTree.GetTree(maxDepth: 3));
+        sb.AppendLine(AdapterRegistry.FormatForSystemPrompt(target));
         sb.Append(BuildSkillsListing(registry, MaxSkillsInPrompt));
 
         return sb.ToString();
+
+
     }
 }

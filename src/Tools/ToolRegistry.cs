@@ -226,6 +226,44 @@ public static class ToolRegistry
         ));
 
         tools.Add(new ToolDefinition(
+            Name: "adapter_info",
+            Description: "Get detailed conventions and structure for a target platform.",
+            Parameters: new Dictionary<string, JsonElement>
+            {
+                ["target"] = JsonDocument.Parse(JsonSerializer.Serialize(new
+                {
+                    type = "string",
+                    description = "Target platform name ('code', 'webflow', 'framer')"
+                })).RootElement.Clone()
+            },
+            Required: ["target"]
+        ));
+
+        tools.Add(new ToolDefinition(
+            Name: "adapter_scaffold",
+            Description: "Generate scaffold files for a target platform.",
+            Parameters: new Dictionary<string, JsonElement>
+            {
+                ["target"] = JsonDocument.Parse(JsonSerializer.Serialize(new
+                {
+                    type = "string",
+                    description = "Target platform name"
+                })).RootElement.Clone(),
+                ["projectName"] = JsonDocument.Parse(JsonSerializer.Serialize(new
+                {
+                    type = "string",
+                    description = "Project directory name"
+                })).RootElement.Clone(),
+                ["outputDir"] = JsonDocument.Parse(JsonSerializer.Serialize(new
+                {
+                    type = "string",
+                    description = "Output directory (defaults to current project)"
+                })).RootElement.Clone()
+            },
+            Required: ["target", "projectName"]
+        ));
+
+        tools.Add(new ToolDefinition(
             Name: "search_decisions",
             Description: "Search recorded decisions by keyword/target. Use when the summary doesn't contain a match.",
             Parameters: new Dictionary<string, JsonElement>
@@ -238,7 +276,7 @@ public static class ToolRegistry
                 ["target"] = JsonDocument.Parse(JsonSerializer.Serialize(new
                 {
                     type = "string",
-                    description = "Optional filter by target platform ('react', 'webflow', etc.)"
+                    description = "Optional filter by target platform ('code', 'webflow', 'framer')"
                 })).RootElement.Clone()
             },
             Required: ["query"]

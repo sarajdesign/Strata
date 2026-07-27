@@ -1,5 +1,6 @@
 using System.Net.Http.Headers;
 using Spectre.Console;
+using Studio.Adapters;
 using Studio.Commands;
 using Studio.Indexer;
 using Studio.Logging;
@@ -31,6 +32,7 @@ internal static class Program
         { "prompt", new PromptCommand() },
         { "scaffold", new ScaffoldCommand() },
         { "log", new LogCommand() },
+        { "adapter", new AdapterCommand() },
         { "exit", new ExitCommand() }
     };
 
@@ -60,6 +62,13 @@ internal static class Program
                 Logger.Info(LogCategory.Session, $"Resumed session {name} ({_currentSession.MessageCount} messages)");
             }
         }
+
+        AdapterRegistry.Register(new CodeAdapter());
+        AdapterRegistry.Register(new NextJsAdapter());
+        AdapterRegistry.Register(new VueAdapter());
+        AdapterRegistry.Register(new SvelteAdapter());
+        AdapterRegistry.Register(new FramerAdapter());
+        AdapterRegistry.Register(new WebflowAdapter());
 
         SkillReconciler.ReconcileAll();
         WorkspaceIndex.Instance.Invalidate("skills");
