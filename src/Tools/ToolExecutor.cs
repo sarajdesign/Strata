@@ -609,9 +609,17 @@ public static class ToolExecutor
         return kept.Count > 0 ? string.Join("-", kept) : Guid.NewGuid().ToString("N")[..8];
     }
 
+    private static bool IsCodeWorkspace(string? adapter) =>
+        adapter is not null && new[] { "code", "nextjs", "next", "vue", "vue3", "svelte", "svelte5", "plain" }
+            .Contains(adapter, StringComparer.OrdinalIgnoreCase);
+
+    private static bool IsCodeCompatible(string target) =>
+        new[] { "code", "vite", "react", "react-ts", "nextjs", "next", "vue", "vue3", "svelte", "svelte5" }
+            .Contains(target, StringComparer.OrdinalIgnoreCase);
+
     private static string ExecuteAdapterInfo(string argsJson)
     {
-        string? projectTarget = AdapterRegistry.GetProjectTarget();
+        string? projectAdapter = AdapterRegistry.GetProjectTarget();
         using var doc = JsonDocument.Parse(argsJson);
         string target = doc.RootElement.GetProperty("target").GetString() ?? "";
 
@@ -619,14 +627,12 @@ public static class ToolExecutor
         if (adapter is null)
             return $"No adapter found for '{target}'.";
 
-        if (!string.Equals(projectTarget, "Code", StringComparison.OrdinalIgnoreCase) &&
-            !string.Equals(target, projectTarget, StringComparison.OrdinalIgnoreCase))
-            return $"Adapter '{target}' is not available in this workspace.";
-
-        if (string.Equals(projectTarget, "Code", StringComparison.OrdinalIgnoreCase) &&
-            adapter.TargetName != "code" &&
-            !adapter.Aliases.Contains("code"))
+        if (IsCodeWorkspace(projectAdapter) && !IsCodeCompatible(target))
             return $"Adapter '{target}' is not available in Code workspaces.";
+
+        if (!IsCodeWorkspace(projectAdapter) &&
+            !string.Equals(target, projectAdapter, StringComparison.OrdinalIgnoreCase))
+            return $"Adapter '{target}' is not available in this workspace.";
 
         var sb = new StringBuilder();
         sb.AppendLine($"Adapter: {adapter.DisplayName}");
@@ -645,19 +651,18 @@ public static class ToolExecutor
 
     private static string ExecuteAdapterScaffold(string argsJson)
     {
-        string? projectTarget = AdapterRegistry.GetProjectTarget();
+        string? projectAdapter = AdapterRegistry.GetProjectTarget();
 
         using var doc = JsonDocument.Parse(argsJson);
         string target = doc.RootElement.GetProperty("target").GetString() ?? "";
         string projectName = doc.RootElement.GetProperty("projectName").GetString() ?? "";
 
-        if (!string.Equals(projectTarget, target, StringComparison.OrdinalIgnoreCase))
-            return $"Scaffolding for '{target}' is not available in this workspace.";
-
-        if (string.Equals(projectTarget, "Code", StringComparison.OrdinalIgnoreCase) &&
-            !string.Equals(target, "code", StringComparison.OrdinalIgnoreCase) &&
-            !new[] { "code", "vite", "react", "react-ts", "nextjs", "next", "vue", "vue3", "svelte", "svelte5" }.Contains(target, StringComparer.OrdinalIgnoreCase))
+        if (IsCodeWorkspace(projectAdapter) && !IsCodeCompatible(target))
             return $"Scaffolding for '{target}' is not available in Code workspaces.";
+
+        if (!IsCodeWorkspace(projectAdapter) &&
+            !string.Equals(target, projectAdapter, StringComparison.OrdinalIgnoreCase))
+            return $"Scaffolding for '{target}' is not available in this workspace.";
 
         string outputDir;
         if (doc.RootElement.TryGetProperty("outputDir", out var dirEl) && dirEl.ValueKind == JsonValueKind.String)

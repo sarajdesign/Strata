@@ -30,9 +30,7 @@ internal static class Program
         { "rule", new RuleCommand() },
         { "session", new SessionCommand() },
         { "prompt", new PromptCommand() },
-        { "scaffold", new ScaffoldCommand() },
         { "log", new LogCommand() },
-        { "adapter", new AdapterCommand() },
         { "exit", new ExitCommand() }
     };
 

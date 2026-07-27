@@ -35,6 +35,8 @@ public static class AdapterRegistry
         try
         {
             using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(studioFile));
+            if (doc.RootElement.TryGetProperty("adapter", out var a))
+                return a.GetString();
             return doc.RootElement.TryGetProperty("target", out var t) ? t.GetString() : null;
         }
         catch { return null; }

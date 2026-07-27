@@ -11,7 +11,7 @@ public sealed class HelpCommand : Studio.ICommand
         Console.WriteLine("------------------");
 
         Console.WriteLine("help     Show this help");
-        Console.WriteLine("init     Initialize a project");
+        Console.WriteLine("init     Initialize and scaffold a project");
         Console.WriteLine("select   Select a project");
         Console.WriteLine("translate Translate Figma design");
         Console.WriteLine("config   Configure project settings");
@@ -24,7 +24,6 @@ public sealed class HelpCommand : Studio.ICommand
         Console.WriteLine("rule     Rule management");
         Console.WriteLine("session  Conversation session management");
         Console.WriteLine("prompt   Prompt template management");
-        Console.WriteLine("scaffold Scaffold new projects");
         Console.WriteLine("exit     Exit Studio");
 
         return true;
