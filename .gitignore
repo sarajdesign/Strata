@@ -56,6 +56,12 @@ nunit-*.xml
 # Local state
 .studio/
 
+# Workspaces (user-generated projects)
+workspaces/
+
+# Node dependencies
+node_modules/
+
 # Upstream references (not part of StudioCLI source)
 figwright-main/
 figwright-plugin-*/

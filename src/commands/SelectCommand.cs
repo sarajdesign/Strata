@@ -1,3 +1,5 @@
+using Studio.Figma;
+
 namespace Studio.Commands;
 
 public sealed class SelectCommand : Studio.ICommand
@@ -13,6 +15,10 @@ public sealed class SelectCommand : Studio.ICommand
         }
 
         ProjectWorkspace.PromptForProject();
+
+        if (!FigmaBridge.IsRunning && ProjectWorkspace.SelectedProjectDirectory is not null)
+            FigmaBridge.GetActiveSessionId();
+
         return true;
     }
 }

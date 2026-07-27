@@ -1,3 +1,5 @@
+using Studio.Tools;
+
 namespace Studio.Providers;
 
 public class AnthropicProvider : ProviderBase
@@ -11,4 +13,10 @@ public class AnthropicProvider : ProviderBase
 
     public override Task<string> ChatAsync(string systemPrompt, string userMessage, string? model, CancellationToken ct)
         => SendAnthropicAsync(DefaultEndpoint, model ?? DefaultModel ?? "claude-sonnet-4-20250514", systemPrompt, userMessage, ct);
+
+    public override Task<ChatResponse> ChatAsync(List<ChatMessage> messages, string? model, List<ToolDefinition>? tools, CancellationToken ct)
+    {
+        string resolvedModel = model ?? DefaultModel ?? "claude-sonnet-4-20250514";
+        return SendAnthropicWithToolsAsync(DefaultEndpoint, resolvedModel, messages, tools, ct);
+    }
 }

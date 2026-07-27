@@ -31,15 +31,23 @@ public class FigmaEngine : IDisposable
 
     private void RegisterDefaultTools()
     {
-        _toolRegistry.Register(new PingHandler());
-        _toolRegistry.Register(new GetSelectionHandler());
-        _toolRegistry.Register(new GetDocumentHandler());
-        _toolRegistry.Register(new GetNodeHandler());
-        _toolRegistry.Register(new GetMetadataHandler());
+        _toolRegistry.Register(new StubHandler("ping", "Check server health, election status, and connected sessions.",
+            () => new PingResult { ServerVersion = "0.1.0", Status = "ok", Sessions = [] }));
+        _toolRegistry.Register(new StubHandler("get_selection", "Get the current selection in the Figma file.",
+            () => new GetSelectionResult()));
+        _toolRegistry.Register(new StubHandler("get_document", "Get the full document tree of the current page.",
+            () => new GetDocumentResult()));
+        _toolRegistry.Register(new StubHandler("get_node", "Get a single node and its subtree by ID.",
+            () => new GetNodeResult()));
+        _toolRegistry.Register(new StubHandler("get_metadata", "Get file metadata including pages.",
+            () => new GetMetadataResult()));
         _toolRegistry.Register(new GetDesignContextHandler());
-        _toolRegistry.Register(new GetStylesHandler());
-        _toolRegistry.Register(new GetVariableDefsHandler());
-        _toolRegistry.Register(new GetLocalComponentsHandler());
+        _toolRegistry.Register(new StubHandler("get_styles", "Get all local shared styles (paint, text, effect).",
+            () => new GetStylesResult()));
+        _toolRegistry.Register(new StubHandler("get_variable_defs", "Get all local variables and collections.",
+            () => new GetVariableDefsResult()));
+        _toolRegistry.Register(new StubHandler("get_local_components", "Get local components and component sets.",
+            () => new GetLocalComponentsResult()));
     }
 
     public void Dispose()

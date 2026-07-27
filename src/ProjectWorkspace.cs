@@ -9,6 +9,9 @@ public static class ProjectWorkspace
 {
     public static string RootDirectory { get; } = Directory.GetCurrentDirectory();
 
+    public static string WorkspacesDirectory { get; } =
+        Path.Combine(RootDirectory, "workspaces");
+
     private static string RootWorkspaceFilePath => Path.Combine(RootDirectory, ".studio", "workspace.json");
 
     private static string ActiveWorkspaceFilePath => SelectedProjectDirectory is not null
@@ -25,6 +28,8 @@ public static class ProjectWorkspace
 
     public static string? SelectedProviderEndpoint { get; set; }
 
+    public static string? SelectedModelListEndpoint { get; set; }
+
     public static string? SelectedCustomProviderName { get; set; }
 
     public static string? SelectedModelAlias { get; set; }
@@ -33,26 +38,33 @@ public static class ProjectWorkspace
 
     public static int? SelectedContextLimit { get; set; }
 
+    public static string? SelectedPromptTier { get; set; }
+
     public static IReadOnlyList<ProjectInfo> GetProjects()
     {
         List<ProjectInfo> projects = [];
 
-        foreach (string directory in Directory.GetDirectories(RootDirectory))
+        foreach (string root in new[] { RootDirectory, WorkspacesDirectory })
         {
-            string studioFilePath = Path.Combine(directory, ".studio", "studio.json");
+            if (!Directory.Exists(root)) continue;
 
-            if (!File.Exists(studioFilePath))
+            foreach (string directory in Directory.GetDirectories(root))
             {
-                continue;
-            }
+                string studioFilePath = Path.Combine(directory, ".studio", "studio.json");
 
-            using JsonDocument projectDocument = JsonDocument.Parse(File.ReadAllText(studioFilePath));
-            string? projectName = projectDocument.RootElement.GetProperty("projectName").GetString();
-            string? target = projectDocument.RootElement.GetProperty("target").GetString();
+                if (!File.Exists(studioFilePath))
+                {
+                    continue;
+                }
 
-            if (!string.IsNullOrWhiteSpace(projectName) && !string.IsNullOrWhiteSpace(target))
-            {
-                projects.Add(new ProjectInfo(projectName, target, directory));
+                using JsonDocument projectDocument = JsonDocument.Parse(File.ReadAllText(studioFilePath));
+                string? projectName = projectDocument.RootElement.GetProperty("projectName").GetString();
+                string? target = projectDocument.RootElement.GetProperty("target").GetString();
+
+                if (!string.IsNullOrWhiteSpace(projectName) && !string.IsNullOrWhiteSpace(target))
+                {
+                    projects.Add(new ProjectInfo(projectName, target, directory));
+                }
             }
         }
 
@@ -85,6 +97,8 @@ public static class ProjectWorkspace
                 .TryGetProperty("providerModel", out JsonElement m) ? m.GetString() : null;
             SelectedProviderEndpoint = rootDoc.RootElement
                 .TryGetProperty("providerEndpoint", out JsonElement e) ? e.GetString() : null;
+            SelectedModelListEndpoint = rootDoc.RootElement
+                .TryGetProperty("modelListEndpoint", out JsonElement mle) ? mle.GetString() : null;
             SelectedCustomProviderName = rootDoc.RootElement
                 .TryGetProperty("customProviderName", out JsonElement c) ? c.GetString() : null;
             SelectedModelAlias = rootDoc.RootElement
@@ -93,6 +107,8 @@ public static class ProjectWorkspace
                 .TryGetProperty("temperature", out JsonElement t) && t.ValueKind == JsonValueKind.Number ? t.GetDouble() : null;
             SelectedContextLimit = rootDoc.RootElement
                 .TryGetProperty("contextLimit", out JsonElement l) && l.ValueKind == JsonValueKind.Number ? l.GetInt32() : null;
+            SelectedPromptTier = rootDoc.RootElement
+                .TryGetProperty("promptTier", out JsonElement pt) ? pt.GetString() : null;
 
             // Read selected project
             string? selectedProject = rootDoc.RootElement
@@ -128,6 +144,8 @@ public static class ProjectWorkspace
                 SelectedProviderModel = m.GetString();
             if (doc.RootElement.TryGetProperty("providerEndpoint", out JsonElement e))
                 SelectedProviderEndpoint = e.GetString();
+            if (doc.RootElement.TryGetProperty("modelListEndpoint", out JsonElement mle))
+                SelectedModelListEndpoint = mle.GetString();
             if (doc.RootElement.TryGetProperty("customProviderName", out JsonElement c))
                 SelectedCustomProviderName = c.GetString();
             if (doc.RootElement.TryGetProperty("modelAlias", out JsonElement a))
@@ -136,6 +154,8 @@ public static class ProjectWorkspace
                 SelectedTemperature = t.GetDouble();
             if (doc.RootElement.TryGetProperty("contextLimit", out JsonElement l) && l.ValueKind == JsonValueKind.Number)
                 SelectedContextLimit = l.GetInt32();
+            if (doc.RootElement.TryGetProperty("promptTier", out JsonElement pt))
+                SelectedPromptTier = pt.GetString();
         }
         catch (JsonException)
         {
@@ -191,10 +211,12 @@ public static class ProjectWorkspace
                 provider = SelectedProvider,
                 providerModel = SelectedProviderModel,
                 providerEndpoint = SelectedProviderEndpoint,
+                modelListEndpoint = SelectedModelListEndpoint,
                 customProviderName = SelectedCustomProviderName,
                 modelAlias = SelectedModelAlias,
                 temperature = SelectedTemperature,
-                contextLimit = SelectedContextLimit
+                contextLimit = SelectedContextLimit,
+                promptTier = SelectedPromptTier
             },
             new JsonSerializerOptions { WriteIndented = true, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull });
 
@@ -219,6 +241,8 @@ public static class ProjectWorkspace
                     .TryGetProperty("providerModel", out JsonElement m) ? m.GetString() : null;
                 SelectedProviderEndpoint = doc.RootElement
                     .TryGetProperty("providerEndpoint", out JsonElement e) ? e.GetString() : null;
+                SelectedModelListEndpoint = doc.RootElement
+                    .TryGetProperty("modelListEndpoint", out JsonElement mle) ? mle.GetString() : null;
                 SelectedCustomProviderName = doc.RootElement
                     .TryGetProperty("customProviderName", out JsonElement c) ? c.GetString() : null;
                 SelectedModelAlias = doc.RootElement
@@ -227,6 +251,8 @@ public static class ProjectWorkspace
                     .TryGetProperty("temperature", out JsonElement t) && t.ValueKind == JsonValueKind.Number ? t.GetDouble() : null;
                 SelectedContextLimit = doc.RootElement
                     .TryGetProperty("contextLimit", out JsonElement l) && l.ValueKind == JsonValueKind.Number ? l.GetInt32() : null;
+                SelectedPromptTier = doc.RootElement
+                    .TryGetProperty("promptTier", out JsonElement pt) ? pt.GetString() : null;
             }
             catch (JsonException) { }
         }
@@ -250,10 +276,12 @@ public static class ProjectWorkspace
         string? existingProvider = null;
         string? existingModel = null;
         string? existingEndpoint = null;
+        string? existingModelListEndpoint = null;
         string? existingCustomName = null;
         string? existingAlias = null;
         double? existingTemperature = null;
         int? existingContextLimit = null;
+        string? existingPromptTier = null;
 
         if (File.Exists(RootWorkspaceFilePath))
         {
@@ -266,6 +294,8 @@ public static class ProjectWorkspace
                     ? m.GetString() : null;
                 existingEndpoint = doc.RootElement.TryGetProperty("providerEndpoint", out JsonElement e)
                     ? e.GetString() : null;
+                existingModelListEndpoint = doc.RootElement.TryGetProperty("modelListEndpoint", out JsonElement mle)
+                    ? mle.GetString() : null;
                 existingCustomName = doc.RootElement.TryGetProperty("customProviderName", out JsonElement c)
                     ? c.GetString() : null;
                 existingAlias = doc.RootElement.TryGetProperty("modelAlias", out JsonElement a)
@@ -274,6 +304,8 @@ public static class ProjectWorkspace
                     ? t.GetDouble() : null;
                 existingContextLimit = doc.RootElement.TryGetProperty("contextLimit", out JsonElement l) && l.ValueKind == JsonValueKind.Number
                     ? l.GetInt32() : null;
+                existingPromptTier = doc.RootElement.TryGetProperty("promptTier", out JsonElement pt)
+                    ? pt.GetString() : null;
             }
             catch (JsonException) { }
         }
@@ -285,10 +317,12 @@ public static class ProjectWorkspace
                 provider = existingProvider ?? SelectedProvider,
                 providerModel = existingModel ?? SelectedProviderModel,
                 providerEndpoint = existingEndpoint ?? SelectedProviderEndpoint,
+                modelListEndpoint = existingModelListEndpoint ?? SelectedModelListEndpoint,
                 customProviderName = existingCustomName ?? SelectedCustomProviderName,
                 modelAlias = existingAlias ?? SelectedModelAlias,
                 temperature = existingTemperature ?? SelectedTemperature,
-                contextLimit = existingContextLimit ?? SelectedContextLimit
+                contextLimit = existingContextLimit ?? SelectedContextLimit,
+                promptTier = existingPromptTier ?? SelectedPromptTier
             },
             new JsonSerializerOptions { WriteIndented = true, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull });
 

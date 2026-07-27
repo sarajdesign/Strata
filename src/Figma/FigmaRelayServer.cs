@@ -53,7 +53,10 @@ public class FigmaRelayServer : IDisposable
                 if (kvp.Value.State == WebSocketState.Open)
                     kvp.Value.CloseAsync(WebSocketCloseStatus.NormalClosure, "Server shutting down", CancellationToken.None).GetAwaiter().GetResult();
             }
-            catch { }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine($"  [Relay Stop] WebSocket close error: {ex.Message}");
+            }
         }
 
         _connections.Clear();
@@ -126,7 +129,10 @@ public class FigmaRelayServer : IDisposable
                     {
                         await ws.CloseAsync(WebSocketCloseStatus.NormalClosure, "Session ended", CancellationToken.None);
                     }
-                    catch { }
+                    catch (Exception ex)
+                    {
+                        Console.Error.WriteLine($"  [Relay HandleConnection] WebSocket close error: {ex.Message}");
+                    }
                 }
                 ws.Dispose();
             }

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Studio.Figma;
 
 namespace Studio.Commands;
 
@@ -23,7 +24,7 @@ public sealed class InitCommand : Studio.ICommand
             return true;
         }
 
-        string projectDirectory = Path.Combine(ProjectWorkspace.RootDirectory, projectName);
+        string projectDirectory = Path.Combine(ProjectWorkspace.WorkspacesDirectory, projectName);
 
         if (Directory.Exists(projectDirectory))
         {
@@ -48,6 +49,15 @@ public sealed class InitCommand : Studio.ICommand
 
         File.WriteAllText(studioFilePath, projectJson);
         ProjectWorkspace.SelectProject(projectDirectory, projectName);
+
+        if (!Figma.FigmaBridge.IsRunning)
+            Figma.FigmaBridge.GetActiveSessionId();
+
+        if (target.Equals("React", StringComparison.OrdinalIgnoreCase))
+        {
+            Console.WriteLine("Scaffolding Vite + React + TypeScript base template...");
+            ScaffoldCommand.ScaffoldVite(projectDirectory, "react-ts");
+        }
 
         Console.WriteLine("Studio project initialized.");
         return true;

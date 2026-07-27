@@ -42,8 +42,9 @@ public static class SkillDiscoverer
 
             return results;
         }
-        catch
+        catch (Exception ex)
         {
+            Console.Error.WriteLine($"  [SkillDiscoverer.Search] Failed: {ex.Message}");
             return results;
         }
     }
@@ -79,11 +80,21 @@ public static class SkillDiscoverer
 
             CopyDirectory(sourceDir, targetPath);
 
+            string skillFile = Path.Combine(targetPath, "SKILL.md");
+            if (!File.Exists(skillFile))
+            {
+                var mdFiles = Directory.GetFiles(targetPath, "*.md");
+                if (mdFiles.Length > 0)
+                    skillFile = mdFiles[0];
+            }
+            SkillReconciler.Reconcile(skillFile);
+
             SkillLoader.Invalidate();
             return true;
         }
-        catch
+        catch (Exception ex)
         {
+            Console.Error.WriteLine($"  [SkillDiscoverer.InstallAndImport] Failed to install {skill.Package}: {ex.Message}");
             return false;
         }
     }

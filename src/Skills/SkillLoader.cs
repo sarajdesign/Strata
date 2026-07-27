@@ -20,23 +20,18 @@ public static class SkillLoader
         if (!Directory.Exists(dir))
             return _cache;
 
-        foreach (string file in Directory.GetFiles(dir, "*.md"))
-        {
-            var skill = ParseSkillFile(file, SkillSourceType.Flat);
-            if (skill is not null)
-                _cache.Add(skill);
-        }
+        var allFiles = new List<(string path, SkillSourceType type)>();
+        allFiles.AddRange(Directory.GetFiles(dir, "*.md").Select(f => (f, SkillSourceType.Flat)));
+        allFiles.AddRange(Directory.GetDirectories(dir)
+            .Select(d => (Path.Combine(d, "SKILL.md"), SkillSourceType.Directory))
+            .Where(t => File.Exists(t.Item1)));
 
-        foreach (string subDir in Directory.GetDirectories(dir))
-        {
-            string skillMd = Path.Combine(subDir, "SKILL.md");
-            if (File.Exists(skillMd))
-            {
-                var skill = ParseSkillFile(skillMd, SkillSourceType.Directory);
-                if (skill is not null)
-                    _cache.Add(skill);
-            }
-        }
+        _cache = allFiles
+            .AsParallel()
+            .Select(t => ParseSkillFile(t.path, t.type))
+            .Where(s => s is not null)
+            .Cast<SkillInfo>()
+            .ToList();
 
         return _cache;
     }

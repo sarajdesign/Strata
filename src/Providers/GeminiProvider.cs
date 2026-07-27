@@ -1,3 +1,5 @@
+using Studio.Tools;
+
 namespace Studio.Providers;
 
 public class GeminiProvider : ProviderBase
@@ -11,4 +13,10 @@ public class GeminiProvider : ProviderBase
 
     public override Task<string> ChatAsync(string systemPrompt, string userMessage, string? model, CancellationToken ct)
         => SendGeminiAsync(DefaultEndpoint, model ?? DefaultModel ?? "gemini-2.0-flash", systemPrompt, userMessage, ct);
+
+    public override Task<ChatResponse> ChatAsync(List<ChatMessage> messages, string? model, List<ToolDefinition>? tools, CancellationToken ct)
+    {
+        string resolvedModel = model ?? DefaultModel ?? "gemini-2.0-flash";
+        return SendGeminiWithToolsAsync(DefaultEndpoint, resolvedModel, messages, tools, ct);
+    }
 }

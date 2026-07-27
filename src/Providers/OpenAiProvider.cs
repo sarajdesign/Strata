@@ -1,3 +1,5 @@
+using Studio.Tools;
+
 namespace Studio.Providers;
 
 public class OpenAiProvider : ProviderBase
@@ -11,4 +13,10 @@ public class OpenAiProvider : ProviderBase
 
     public override Task<string> ChatAsync(string systemPrompt, string userMessage, string? model, CancellationToken ct)
         => SendOpenAiCompatibleAsync(DefaultEndpoint, model ?? DefaultModel ?? "gpt-4o", systemPrompt, userMessage, ct);
+
+    public override Task<ChatResponse> ChatAsync(List<ChatMessage> messages, string? model, List<ToolDefinition>? tools, CancellationToken ct)
+    {
+        string resolvedModel = model ?? DefaultModel ?? "gpt-4o";
+        return SendOpenAiCompatibleWithToolsAsync(DefaultEndpoint, resolvedModel, messages, tools, ApiKey, null, ct);
+    }
 }

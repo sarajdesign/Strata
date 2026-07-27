@@ -44,8 +44,8 @@ public sealed class SkillCommand : ICommand
         }
 
         int nameWidth = Math.Max(skills.Max(s => s.Name.Length), "Name".Length);
-        int targetWidth = Math.Max(skills.Max(s => FormatList(s.Targets).Length), "Targets".Length);
-        int tagWidth = Math.Max(skills.Max(s => FormatList(s.Tags).Length), "Tags".Length);
+        int targetWidth = Math.Max(skills.Max(s => CommandHelpers.FormatList(s.Targets).Length), "Targets".Length);
+        int tagWidth = Math.Max(skills.Max(s => CommandHelpers.FormatList(s.Tags).Length), "Tags".Length);
 
         string fmt = $" {{0,-{nameWidth}}}  {{1,-{targetWidth}}}  {{2,-{tagWidth}}}  {{3}}";
         Console.WriteLine(string.Format(fmt, "Name", "Targets", "Tags", "Description"));
@@ -54,8 +54,8 @@ public sealed class SkillCommand : ICommand
         foreach (var skill in skills.OrderBy(s => s.Name, StringComparer.OrdinalIgnoreCase))
         {
             string type = skill.SourceType == SkillSourceType.Directory ? "(dir) " : "";
-            string targets = FormatList(skill.Targets);
-            string tags = FormatList(skill.Tags);
+            string targets = CommandHelpers.FormatList(skill.Targets);
+            string tags = CommandHelpers.FormatList(skill.Tags);
             string desc = skill.Description.Length > 37
                 ? skill.Description[..37] + "..."
                 : skill.Description;
@@ -79,8 +79,8 @@ public sealed class SkillCommand : ICommand
 
         Console.WriteLine($"Name        : {skill.Name}");
         Console.WriteLine($"Description : {skill.Description}");
-        Console.WriteLine($"Targets     : {FormatList(skill.Targets)}");
-        Console.WriteLine($"Tags        : {FormatList(skill.Tags)}");
+        Console.WriteLine($"Targets     : {CommandHelpers.FormatList(skill.Targets)}");
+        Console.WriteLine($"Tags        : {CommandHelpers.FormatList(skill.Tags)}");
         Console.WriteLine($"Source      : {(skill.SourceType == SkillSourceType.Directory ? "Directory (SKILL.md)" : "Flat file")}");
         Console.WriteLine($"Path        : {skill.FilePath}");
 
@@ -343,6 +343,5 @@ public sealed class SkillCommand : ICommand
         return true;
     }
 
-    private static string FormatList(List<string> items) =>
-        items.Count > 0 ? string.Join(", ", items) : "(any)";
 }
+

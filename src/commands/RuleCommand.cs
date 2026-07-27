@@ -36,9 +36,9 @@ public sealed class RuleCommand : ICommand
         }
 
         int nameWidth = Math.Max(rules.Max(r => r.Name.Length), "Name".Length);
-        int targetWidth = Math.Max(rules.Max(r => FormatList(r.Targets).Length), "Targets".Length);
+        int targetWidth = Math.Max(rules.Max(r => CommandHelpers.FormatList(r.Targets).Length), "Targets".Length);
         int prioWidth = Math.Max(rules.Max(r => r.Priority.ToString().Length), "Pri".Length);
-        int tagWidth = Math.Max(rules.Max(r => FormatList(r.Tags).Length), "Tags".Length);
+        int tagWidth = Math.Max(rules.Max(r => CommandHelpers.FormatList(r.Tags).Length), "Tags".Length);
 
         string fmt = $" {{0,-{nameWidth}}}  {{1,{prioWidth}}}  {{2,-{targetWidth}}}  {{3,-{tagWidth}}}  {{4}}";
         Console.WriteLine(string.Format(fmt, "Name", "Pri", "Targets", "Tags", "Description"));
@@ -47,8 +47,8 @@ public sealed class RuleCommand : ICommand
 
         foreach (var rule in rules.OrderByDescending(r => r.Priority).ThenBy(r => r.Name, StringComparer.OrdinalIgnoreCase))
         {
-            string targets = FormatList(rule.Targets);
-            string tags = FormatList(rule.Tags);
+            string targets = CommandHelpers.FormatList(rule.Targets);
+            string tags = CommandHelpers.FormatList(rule.Tags);
             string desc = rule.Description.Length > 37
                 ? rule.Description[..37] + "..."
                 : rule.Description;
@@ -73,10 +73,10 @@ public sealed class RuleCommand : ICommand
         Console.WriteLine($"Name        : {rule.Name}");
         Console.WriteLine($"Description : {rule.Description}");
         Console.WriteLine($"Priority    : {rule.Priority}");
-        Console.WriteLine($"Targets     : {FormatList(rule.Targets)}");
-        Console.WriteLine($"Tags        : {FormatList(rule.Tags)}");
-        Console.WriteLine($"Inherits    : {FormatList(rule.Inherits)}");
-        Console.WriteLine($"Overrides   : {FormatList(rule.Overrides)}");
+        Console.WriteLine($"Targets     : {CommandHelpers.FormatList(rule.Targets)}");
+        Console.WriteLine($"Tags        : {CommandHelpers.FormatList(rule.Tags)}");
+        Console.WriteLine($"Inherits    : {CommandHelpers.FormatList(rule.Inherits)}");
+        Console.WriteLine($"Overrides   : {CommandHelpers.FormatList(rule.Overrides)}");
         Console.WriteLine($"Path        : {rule.FilePath}");
         Console.WriteLine();
         Console.WriteLine(rule.Content);
@@ -222,6 +222,5 @@ public sealed class RuleCommand : ICommand
         return issues;
     }
 
-    private static string FormatList(List<string> items) =>
-        items.Count > 0 ? string.Join(", ", items) : "(any)";
 }
+

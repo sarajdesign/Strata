@@ -22,12 +22,12 @@ public static class RuleLoader
         if (!Directory.Exists(dir))
             return _cache;
 
-        foreach (string file in Directory.GetFiles(dir, "*.md"))
-        {
-            var rule = ParseRuleFile(file);
-            if (rule is not null)
-                _cache.Add(rule);
-        }
+        _cache = Directory.GetFiles(dir, "*.md")
+            .AsParallel()
+            .Select(file => ParseRuleFile(file))
+            .Where(r => r is not null)
+            .Cast<RuleRecord>()
+            .ToList();
 
         return _cache;
     }

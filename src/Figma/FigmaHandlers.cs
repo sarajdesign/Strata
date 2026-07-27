@@ -2,85 +2,14 @@ using System.Text.Json;
 
 namespace Studio.Figma;
 
-public class PingHandler : IFigmaToolHandler
+public sealed class StubHandler(string name, string description, Func<object> factory) : IFigmaToolHandler
 {
-    public string Name => "ping";
-    public string Description => "Check server health, election status, and connected sessions.";
+    public string Name => name;
+    public string Description => description;
     public bool Destructive => false;
 
-    public Task<ToolResult> Execute(JsonElement? args, string sessionId)
-    {
-        var result = new PingResult
-        {
-            ServerVersion = "0.1.0",
-            Status = "ok",
-            Sessions = Array.Empty<SessionInfo>()
-        };
-        return Task.FromResult(ToolResult.Ok(result));
-    }
-}
-
-public class GetSelectionHandler : IFigmaToolHandler
-{
-    public string Name => "get_selection";
-    public string Description => "Get the current selection in the Figma file.";
-    public bool Destructive => false;
-
-    public Task<ToolResult> Execute(JsonElement? args, string sessionId)
-    {
-        return Task.FromResult(ToolResult.Ok(new GetSelectionResult
-        {
-            PageId = string.Empty,
-            PageName = string.Empty,
-            Nodes = Array.Empty<SerializedNode>()
-        }));
-    }
-}
-
-public class GetDocumentHandler : IFigmaToolHandler
-{
-    public string Name => "get_document";
-    public string Description => "Get the full document tree of the current page.";
-    public bool Destructive => false;
-
-    public Task<ToolResult> Execute(JsonElement? args, string sessionId)
-    {
-        return Task.FromResult(ToolResult.Ok(new GetDocumentResult
-        {
-            PageId = string.Empty,
-            PageName = string.Empty,
-            Children = Array.Empty<SerializedNode>()
-        }));
-    }
-}
-
-public class GetNodeHandler : IFigmaToolHandler
-{
-    public string Name => "get_node";
-    public string Description => "Get a single node and its subtree by ID.";
-    public bool Destructive => false;
-
-    public Task<ToolResult> Execute(JsonElement? args, string sessionId)
-    {
-        return Task.FromResult(ToolResult.Ok(new GetNodeResult()));
-    }
-}
-
-public class GetMetadataHandler : IFigmaToolHandler
-{
-    public string Name => "get_metadata";
-    public string Description => "Get file metadata including pages.";
-    public bool Destructive => false;
-
-    public Task<ToolResult> Execute(JsonElement? args, string sessionId)
-    {
-        return Task.FromResult(ToolResult.Ok(new GetMetadataResult
-        {
-            FileName = string.Empty,
-            CurrentPage = string.Empty,
-            Pages = Array.Empty<PageInfo>()
-        }));
-    }
+    public Task<ToolResult> Execute(JsonElement? _, string __) =>
+        Task.FromResult(ToolResult.Ok(factory()));
 }
 
 public class GetDesignContextHandler : IFigmaToolHandler
@@ -119,41 +48,5 @@ public class GetDesignContextHandler : IFigmaToolHandler
             Array.Empty<SerializedNode>(), detail, maxDepth, dedupe);
 
         return Task.FromResult(ToolResult.Ok(result.Result));
-    }
-}
-
-public class GetStylesHandler : IFigmaToolHandler
-{
-    public string Name => "get_styles";
-    public string Description => "Get all local shared styles (paint, text, effect).";
-    public bool Destructive => false;
-
-    public Task<ToolResult> Execute(JsonElement? args, string sessionId)
-    {
-        return Task.FromResult(ToolResult.Ok(new GetStylesResult()));
-    }
-}
-
-public class GetVariableDefsHandler : IFigmaToolHandler
-{
-    public string Name => "get_variable_defs";
-    public string Description => "Get all local variables and collections.";
-    public bool Destructive => false;
-
-    public Task<ToolResult> Execute(JsonElement? args, string sessionId)
-    {
-        return Task.FromResult(ToolResult.Ok(new GetVariableDefsResult()));
-    }
-}
-
-public class GetLocalComponentsHandler : IFigmaToolHandler
-{
-    public string Name => "get_local_components";
-    public string Description => "Get local components and component sets.";
-    public bool Destructive => false;
-
-    public Task<ToolResult> Execute(JsonElement? args, string sessionId)
-    {
-        return Task.FromResult(ToolResult.Ok(new GetLocalComponentsResult()));
     }
 }

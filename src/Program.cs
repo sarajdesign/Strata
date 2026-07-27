@@ -1,6 +1,9 @@
+using System.Net.Http.Headers;
+using Spectre.Console;
 using Studio.Commands;
 using Studio.Providers;
 using Studio.Rules;
+using Studio.Sessions;
 using Studio.Skills;
 using Studio.Tools;
 
@@ -22,8 +25,13 @@ internal static class Program
         { "provider", new ProviderCommand() },
         { "skill", new SkillCommand() },
         { "rule", new RuleCommand() },
+        { "session", new SessionCommand() },
+        { "prompt", new PromptCommand() },
+        { "scaffold", new ScaffoldCommand() },
         { "exit", new ExitCommand() }
     };
+
+    private static SessionRecord? _currentSession;
 
     static void Main()
     {
@@ -31,15 +39,39 @@ internal static class Program
         ProjectWorkspace.RestoreSelection();
         DotEnv.Load();
 
-        Console.WriteLine("Studio > Type \"help\" to view commands.");
+        string? latestId = SessionStore.GetLatestId();
+        if (latestId is not null)
+        {
+            _currentSession = SessionStore.Load(latestId);
+            if (_currentSession is not null)
+            {
+                string name = string.IsNullOrEmpty(_currentSession.Label)
+                    ? SessionRecord.GenerateName(_currentSession.Id)
+                    : _currentSession.Label;
+                Console.WriteLine($"Resumed session {name} ({_currentSession.MessageCount} messages)");
+            }
+        }
+
+        SkillReconciler.ReconcileAll();
+        EnsureDefaultRules();
+
+        if (ProjectWorkspace.SelectedProjectDirectory is not null && !Figma.FigmaBridge.IsRunning)
+        {
+            Figma.FigmaBridge.GetActiveSessionId();
+        }
+
+        AnsiConsole.MarkupLine("[bold yellow]Studio[/] > Type \"[italic]help[/]\" to view commands.");
 
         bool running = true;
 
         while (running)
         {
+            string sessionTag = _currentSession is not null
+                ? $" [{SessionRecord.GenerateName(_currentSession.Id)}]"
+                : "";
             string prompt = ProjectWorkspace.SelectedProjectName is null
-                ? "Studio > "
-                : $"Studio ({ProjectWorkspace.SelectedProjectName}) > ";
+                ? $"Studio{sessionTag} > "
+                : $"Studio ({ProjectWorkspace.SelectedProjectName}){sessionTag} > ";
 
             Console.Write(prompt);
 
@@ -59,6 +91,8 @@ internal static class Program
             string trimmed = input.Trim();
             string[] parts = trimmed.Split(' ', StringSplitOptions.RemoveEmptyEntries);
             string commandName = parts[0];
+
+            PromptCommand.LastPrompt = trimmed;
 
             if (Commands.TryGetValue(commandName, out ICommand? command))
             {
@@ -81,106 +115,338 @@ internal static class Program
         var provider = ProviderRegistry.GetSelected();
         if (provider is null)
         {
-            Console.WriteLine("No provider configured. Run \"provider config\" first.");
+            AnsiConsole.MarkupLine("[red]No provider configured.[/] Run \"[italic]provider config[/]\" first.");
             return true;
         }
 
         if (!provider.IsConfigured)
         {
-            Console.WriteLine("Provider is not configured. Run \"provider config\" to set up an API key.");
+            AnsiConsole.MarkupLine("[red]Provider is not configured.[/] Run \"[italic]provider config[/]\" to set up an API key.");
             return true;
         }
 
+        ReadCache.Clear();
+
         string? target = GetProjectTarget();
-        var skills = SkillSelector.SelectForPrompt(userPrompt, target);
-        var rules = RuleEngine.BuildRuleSet(target);
-
-        if (skills.Count == 0)
-        {
-            var discovered = SkillDiscoverer.SearchAndPrompt(userPrompt);
-            if (discovered.Count > 0)
-            {
-                Console.WriteLine($"\nFound {discovered.Count} relevant skills on skills.sh:\n");
-                for (int i = 0; i < discovered.Count; i++)
-                {
-                    var s = discovered[i];
-                    Console.WriteLine($"  {i}. {s.Package} ({s.Installs} installs)");
-                }
-                Console.WriteLine("\nEnter numbers to install (comma-separated), or press Enter to skip.");
-                Console.Write("Install > ");
-                string? input = ConsoleInput.ReadLineOrAbort();
-                if (input is not null)
-                {
-                    foreach (string part in input.Split(',', StringSplitOptions.RemoveEmptyEntries))
-                    {
-                        if (int.TryParse(part.Trim(), out int idx) && idx >= 0 && idx < discovered.Count)
-                        {
-                            Console.Write($"  Installing {discovered[idx].Package}... ");
-                            if (SkillDiscoverer.InstallAndImport(discovered[idx]))
-                                Console.WriteLine("done.");
-                            else
-                                Console.WriteLine("failed.");
-                        }
-                    }
-                }
-                skills = SkillSelector.SelectForPrompt(userPrompt, target);
-            }
-        }
-
-        string systemPrompt = SkillSelector.BuildSystemPrompt(userPrompt, target, skills);
-        systemPrompt += RuleEngine.FormatRules(rules);
-        systemPrompt += ToolRegistry.FormatForSystemPrompt();
-
         string model = ProjectWorkspace.SelectedProviderModel ?? provider.DefaultModel ?? "default";
         var tools = ToolRegistry.GetAll().ToList();
 
-        var messages = new List<ChatMessage>
+        FetchModelContext(provider, model);
+
+        if (_currentSession is null)
         {
-            new("system", systemPrompt),
-            new("user", userPrompt)
-        };
+            _currentSession = new SessionRecord { Target = target ?? "" };
+            _currentSession.Label = SessionRecord.GenerateName(_currentSession.Id);
+        }
 
-        Console.WriteLine();
+        var messages = new List<ChatMessage>();
 
-        int maxIterations = 25;
+        if (!_currentSession.SystemInitialized)
+        {
+            var skills = SkillSelector.GetAll();
+            var rules = RuleEngine.BuildRuleSet(target);
+            var decisions = Rules.DecisionStore.LoadAll();
+
+            var tier = ProjectWorkspace.SelectedPromptTier?.ToLowerInvariant() switch
+            {
+                "lean" => SystemPromptTier.Lean,
+                "compact" => SystemPromptTier.Compact,
+                _ => SystemPromptTier.Full
+            };
+            string systemPrompt = SkillSelector.BuildSystemPrompt("", target, skills, tier);
+            systemPrompt += RuleEngine.FormatRules(rules);
+            systemPrompt += Rules.DecisionStore.FormatForSystemPrompt();
+            systemPrompt += ToolRegistry.FormatForSystemPrompt();
+
+            messages.Add(new("system", systemPrompt));
+            _currentSession.SystemPrompt = systemPrompt;
+            _currentSession.Messages.Add(new SessionMessage { Role = "system", Content = systemPrompt });
+
+            ChatResponse initResponse = null!;
+            AnsiConsole.Status()
+                .Start("Initializing...", ctx =>
+                {
+                    ctx.Spinner(Spinner.Known.Dots);
+                    initResponse = provider.ChatAsync(messages, model, tools, default).GetAwaiter().GetResult();
+                });
+
+            string initContent = initResponse.Content ?? "";
+            if (!string.IsNullOrWhiteSpace(initContent))
+            {
+                messages.Add(new("assistant", initContent));
+                _currentSession.Messages.Add(new SessionMessage { Role = "assistant", Content = initContent });
+            }
+
+            _currentSession.SystemInitialized = true;
+
+            string tierLabel = tier switch
+            {
+                SystemPromptTier.Lean => "lean",
+                SystemPromptTier.Compact => "compact",
+                _ => "full"
+            };
+            AnsiConsole.MarkupLine($"[dim]Provider: {provider.DisplayName} | Model: {model} | Tier: {tierLabel}[/]");
+
+            if (skills.Count > 0)
+                AnsiConsole.MarkupLine($"[dim]Skills: {skills.Count} loaded ({string.Join(", ", skills.Take(5).Select(s => s.Name))}{(skills.Count > 5 ? ", ..." : "")})[/]");
+            if (rules.Count > 0)
+                AnsiConsole.MarkupLine($"[dim]Rules: {rules.Count} applied ({string.Join(", ", rules.Take(5).Select(r => r.Name))}{(rules.Count > 5 ? ", ..." : "")})[/]");
+            if (decisions.Count > 0)
+                AnsiConsole.MarkupLine($"[dim]Decisions: {decisions.Count} recorded[/]");
+        }
+        else if (_currentSession.Messages.Count > 0)
+        {
+            // Restore conversation context for re-entry (KV cache doesn't persist across HTTP requests).
+            if (!string.IsNullOrEmpty(_currentSession.SystemPrompt))
+                messages.Add(new("system", _currentSession.SystemPrompt));
+
+            int keep = 6;
+            foreach (var m in _currentSession.Messages.AsEnumerable().Reverse())
+            {
+                if (m.Role is "system" or "tool") continue;
+                messages.Insert(1, new ChatMessage(m.Role, m.Content));
+                if (messages.Count - 1 >= keep) break;
+            }
+        }
+
+        messages.Add(new("user", userPrompt));
+        _currentSession.Messages.Add(new SessionMessage { Role = "user", Content = userPrompt });
+
+        int maxIterations = 50;
+        int iteration = 0;
 
         try
         {
-            for (int iteration = 0; iteration < maxIterations; iteration++)
+            while (true)
             {
+                if (iteration >= maxIterations)
+                {
+                    AnsiConsole.MarkupLine("\n[yellow]Large number of iterations detected. Continue?[/]");
+                    Console.Write("(Y/n, Esc to abort) > ");
+                    string? answer = ConsoleInput.ReadLineOrAbort()?.Trim().ToLowerInvariant();
+                    if (answer is null || answer == "" || answer == "y" || answer == "yes")
+                    {
+                        iteration = 0;
+                        AnsiConsole.MarkupLine("[dim]Continuing for another 50 iterations...[/]");
+                    }
+                    else
+                    {
+                        break;
+                    }
+                }
+
+                iteration++;
                 var cts = new CancellationTokenSource();
-                var response = provider.ChatAsync(messages, model, tools, cts.Token)
-                    .GetAwaiter().GetResult();
+
+                ChatResponse response = null!;
+                AnsiConsole.Status()
+                    .Start("Thinking...", ctx =>
+                    {
+                        ctx.Spinner(Spinner.Known.Dots);
+                        response = provider.ChatAsync(messages, model, tools, cts.Token)
+                            .GetAwaiter().GetResult();
+                    });
+
+                if (response.PromptTokens.HasValue || response.CompletionTokens.HasValue)
+                {
+                    string usageStr = $"Tokens: {(response.PromptTokens?.ToString() ?? "?")}↑ {(response.CompletionTokens?.ToString() ?? "?")}↓";
+                    AnsiConsole.MarkupLine($"[dim]{usageStr}[/]");
+
+                    if (response.PromptTokens.HasValue && response.PromptTokens.Value > (int)(GetContextLimit(model) * 0.8))
+                        CompactMessages(messages, _currentSession);
+                }
 
                 if (response.ToolCalls is not null && response.ToolCalls.Count > 0)
                 {
                     messages.Add(new ChatMessage("assistant", response.Content, response.ToolCalls));
+                    _currentSession.Messages.Add(new SessionMessage { Role = "assistant", Content = response.Content ?? "" });
 
                     foreach (var tc in response.ToolCalls)
                     {
-                        Console.WriteLine($"  [{tc.Name}] {DescribeToolCall(tc)}");
+                        AnsiConsole.MarkupLine($"  [bold cyan]{tc.Name}[/] {DescribeToolCall(tc)}");
                         string result = ToolExecutor.Execute(tc);
                         messages.Add(new ChatMessage("tool", result, ToolCallId: tc.Id));
+                        _currentSession.Messages.Add(new SessionMessage { Role = "tool", Content = result });
                     }
                 }
                 else
                 {
                     if (!string.IsNullOrWhiteSpace(response.Content))
-                        Console.WriteLine(response.Content);
+                    {
+                        AnsiConsole.MarkupLine($"[white]{response.Content.EscapeMarkup()}[/]");
+                        _currentSession.Messages.Add(new SessionMessage { Role = "assistant", Content = response.Content });
+                    }
+                    else
+                    {
+                        AnsiConsole.MarkupLine("[yellow]Model returned empty response. Try rephrasing or check provider status.[/]");
+                    }
                     break;
                 }
             }
 
-            if (messages.Count(m => m.Role == "assistant") >= maxIterations)
-                Console.WriteLine("\nReached maximum iterations. Response truncated.");
+            _currentSession.MessageCount = _currentSession.Messages.Count;
+            SessionStore.Save(_currentSession);
         }
         catch (Exception ex)
         {
-            Console.WriteLine($"Error: {ex.Message}");
+            AnsiConsole.MarkupLine($"[red]Error:[/] {ex.Message}");
         }
 
         Console.WriteLine();
         return true;
+    }
+
+    private static readonly Dictionary<string, int> ModelContextCache = new(StringComparer.OrdinalIgnoreCase);
+
+    private static int GetContextLimit(string? model)
+    {
+        if (string.IsNullOrWhiteSpace(model))
+            return 128000;
+
+        if (ModelContextCache.TryGetValue(model, out var cached))
+            return cached;
+
+        return 128000;
+    }
+
+    private static void FetchModelContext(IProvider provider, string? model)
+    {
+        if (string.IsNullOrWhiteSpace(model) || ModelContextCache.ContainsKey(model))
+            return;
+
+        // Step 1: Try the provider's own models endpoint for the current model
+        int? found = TryModelsEndpoint(model, provider);
+
+        // Step 2: Fetch ALL model context windows from OpenRouter's public API
+        // This populates the cache for the current model AND any model encountered later
+        FetchOpenRouterCatalog();
+
+        // Step 3: If still not found, it stays at default 128K (handled by GetContextLimit)
+    }
+
+    private static bool _openRouterFetched;
+
+    private static void FetchOpenRouterCatalog()
+    {
+        if (_openRouterFetched)
+            return;
+        _openRouterFetched = true;
+
+        try
+        {
+            using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
+            var resp = client.GetAsync("https://openrouter.ai/api/v1/models").GetAwaiter().GetResult();
+            if (!resp.IsSuccessStatusCode)
+                return;
+
+            using var doc = System.Text.Json.JsonDocument.Parse(resp.Content.ReadAsStringAsync().GetAwaiter().GetResult());
+            var root = doc.RootElement;
+
+            if (!root.TryGetProperty("data", out var data) || data.ValueKind != System.Text.Json.JsonValueKind.Array)
+                return;
+
+            foreach (var m in data.EnumerateArray())
+            {
+                string? id = m.TryGetProperty("id", out var idEl) ? idEl.GetString() : null;
+                if (id is null)
+                    continue;
+
+                if (m.TryGetProperty("context_length", out var cl) && cl.ValueKind == System.Text.Json.JsonValueKind.Number)
+                {
+                    int len = cl.GetInt32();
+                    if (len > 0)
+                        ModelContextCache[id] = len;
+                }
+            }
+        }
+        catch
+        {
+        }
+    }
+
+    private static int? TryModelsEndpoint(string model, IProvider provider)
+    {
+        string endpoint = ProjectWorkspace.SelectedProviderEndpoint ?? provider.DefaultEndpoint;
+        if (string.IsNullOrWhiteSpace(endpoint))
+            return null;
+
+        try
+        {
+            using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(5) };
+
+            if (!string.IsNullOrWhiteSpace(provider.ApiKey))
+                client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", provider.ApiKey);
+
+            string modelsUrl = endpoint.Replace("/chat/completions", "/models");
+            var resp = client.GetAsync(modelsUrl).GetAwaiter().GetResult();
+
+            if (!resp.IsSuccessStatusCode)
+                return null;
+
+            using var doc = System.Text.Json.JsonDocument.Parse(resp.Content.ReadAsStringAsync().GetAwaiter().GetResult());
+            var root = doc.RootElement;
+
+            if (root.TryGetProperty("data", out var data) && data.ValueKind == System.Text.Json.JsonValueKind.Array)
+            {
+                foreach (var m in data.EnumerateArray())
+                {
+                    string? id = m.TryGetProperty("id", out var idEl) ? idEl.GetString() : null;
+                    if (id is null || !id.Contains(model, StringComparison.OrdinalIgnoreCase))
+                        continue;
+
+                    if (m.TryGetProperty("context_length", out var cl) && cl.ValueKind == System.Text.Json.JsonValueKind.Number)
+                        return cl.GetInt32();
+                }
+            }
+            else if (root.TryGetProperty("context_length", out var cl) && cl.ValueKind == System.Text.Json.JsonValueKind.Number)
+            {
+                return cl.GetInt32();
+            }
+            else if (root.TryGetProperty("max_context_input_tokens", out var mc) && mc.ValueKind == System.Text.Json.JsonValueKind.Number)
+            {
+                return mc.GetInt32();
+            }
+        }
+        catch
+        {
+        }
+
+        return null;
+    }
+
+    private static void CompactMessages(List<ChatMessage> messages, SessionRecord session)
+    {
+        int systemIdx = messages.FindIndex(m => m.Role == "system");
+
+        // Re-inject system prompt from session if it's not in messages (KV cache refresh)
+        if (systemIdx < 0 && !string.IsNullOrEmpty(session.SystemPrompt))
+        {
+            messages.Insert(0, new ChatMessage("system", session.SystemPrompt));
+            systemIdx = 0;
+        }
+
+        if (systemIdx < 0)
+            return;
+
+        int keepExchanges = 3;
+        var userIndices = new List<int>();
+        for (int i = 0; i < messages.Count; i++)
+            if (messages[i].Role == "user")
+                userIndices.Add(i);
+
+        if (userIndices.Count <= keepExchanges)
+            return;
+
+        int keepStartIdx = userIndices[^keepExchanges];
+        int lastProtectedIdx = systemIdx + 1;
+
+        if (keepStartIdx <= lastProtectedIdx + 1)
+            return;
+
+        int removeCount = keepStartIdx - (lastProtectedIdx + 1);
+        messages.RemoveRange(lastProtectedIdx + 1, removeCount);
+
+        AnsiConsole.MarkupLine($"[dim]Compacted {removeCount} old messages, re-injected system prompt.[/]");
     }
 
     private static string DescribeToolCall(ToolCall tc)
@@ -223,5 +489,31 @@ internal static class Program
         {
             return null;
         }
+    }
+
+    private static void EnsureDefaultRules()
+    {
+        string defaultRulesDir = Path.Combine(ProjectWorkspace.RootDirectory, "default-rules");
+        string rulesDir = Rules.RuleLoader.RulesDirectory;
+
+        if (!Directory.Exists(defaultRulesDir))
+            return;
+
+        Directory.CreateDirectory(rulesDir);
+
+        bool added = false;
+        foreach (string file in Directory.GetFiles(defaultRulesDir, "*.md"))
+        {
+            string fileName = Path.GetFileName(file);
+            string destPath = Path.Combine(rulesDir, fileName);
+            if (!File.Exists(destPath))
+            {
+                File.Copy(file, destPath);
+                added = true;
+            }
+        }
+
+        if (added)
+            Rules.RuleLoader.Invalidate();
     }
 }

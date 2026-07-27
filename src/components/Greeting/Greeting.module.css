@@ -1,0 +1,19 @@
+.container {
+  padding: 20px;
+  background-color: #f5f5f5;
+  border-radius: 8px;
+  max-width: 600px;
+  margin: 0 auto;
+}
+
+.title {
+  color: #333;
+  font-size: 2rem;
+  margin-bottom: 10px;
+}
+
+.message {
+  color: #666;
+  font-size: 1.2rem;
+  line-height: 1.5;
+}

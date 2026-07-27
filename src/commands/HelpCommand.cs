@@ -10,19 +10,22 @@ public sealed class HelpCommand : Studio.ICommand
         Console.WriteLine("Available Commands");
         Console.WriteLine("------------------");
 
-        Console.WriteLine("help");
-        Console.WriteLine("init");
-        Console.WriteLine("select");
-        Console.WriteLine("translate");
-        Console.WriteLine("config");
-        Console.WriteLine("preview");
-        Console.WriteLine("view");
-        Console.WriteLine("delete");
-        Console.WriteLine("figma");
-        Console.WriteLine("provider");
-        Console.WriteLine("skill");
-        Console.WriteLine("rule");
-        Console.WriteLine("exit");
+        Console.WriteLine("help     Show this help");
+        Console.WriteLine("init     Initialize a project");
+        Console.WriteLine("select   Select a project");
+        Console.WriteLine("translate Translate Figma design");
+        Console.WriteLine("config   Configure project settings");
+        Console.WriteLine("preview  Preview generated code");
+        Console.WriteLine("view     View generated file");
+        Console.WriteLine("delete   Delete generated file");
+        Console.WriteLine("figma    Figma import commands");
+        Console.WriteLine("provider Provider configuration");
+        Console.WriteLine("skill    Skill management");
+        Console.WriteLine("rule     Rule management");
+        Console.WriteLine("session  Conversation session management");
+        Console.WriteLine("prompt   Prompt template management");
+        Console.WriteLine("scaffold Scaffold new projects");
+        Console.WriteLine("exit     Exit Studio");
 
         return true;
     }

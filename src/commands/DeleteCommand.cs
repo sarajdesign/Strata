@@ -1,3 +1,6 @@
+using System.Diagnostics;
+using Studio.Tools;
+
 namespace Studio.Commands;
 
 public sealed class DeleteCommand : Studio.ICommand
@@ -18,9 +21,7 @@ public sealed class DeleteCommand : Studio.ICommand
         string? answer = ConsoleInput.ReadLineOrAbort()?.Trim();
 
         if (answer is null)
-        {
             return true;
-        }
 
         if (!string.Equals(answer, "y", StringComparison.OrdinalIgnoreCase))
         {
@@ -32,9 +33,7 @@ public sealed class DeleteCommand : Studio.ICommand
         string? confirmation = ConsoleInput.ReadLineOrAbort();
 
         if (confirmation is null)
-        {
             return true;
-        }
 
         if (!string.Equals(confirmation, project.Name, StringComparison.Ordinal))
         {
@@ -43,9 +42,74 @@ public sealed class DeleteCommand : Studio.ICommand
         }
 
         ProjectWorkspace.SelectRootDirectory();
-        Directory.Delete(project.DirectoryPath, recursive: true);
 
-        Console.WriteLine("Project deleted.");
+        ToolExecutor.KillBackgroundProcesses();
+        KillProcessesInDirectory(project.DirectoryPath);
+
+        for (int attempt = 0; attempt < 3; attempt++)
+        {
+            try
+            {
+                Directory.Delete(project.DirectoryPath, recursive: true);
+                Console.WriteLine("Project deleted.");
+                return true;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                if (attempt < 2)
+                {
+                    Console.WriteLine($"  Retrying after process cleanup ({attempt + 1}/3)...");
+                    ToolExecutor.KillBackgroundProcesses();
+                    KillProcessesInDirectory(project.DirectoryPath);
+                    Thread.Sleep(1000);
+                }
+                else
+                {
+                    Console.WriteLine($"Could not delete project: {ex.Message}");
+                    Console.WriteLine("Close any terminals or processes in the project directory and try again.");
+                }
+            }
+        }
+
         return true;
+    }
+
+    private static void KillProcessesInDirectory(string dir)
+    {
+        try
+        {
+            var psi = new ProcessStartInfo
+            {
+                FileName = "pwsh",
+                Arguments = "-NoProfile -Command \"Get-Process node,esbuild,vite -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue\"",
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true
+            };
+            using var proc = new Process { StartInfo = psi };
+            proc.Start();
+            proc.WaitForExit(3000);
+        }
+        catch { }
+
+        try
+        {
+            var psi = new ProcessStartInfo
+            {
+                FileName = "pwsh",
+                Arguments = "-NoProfile -Command \"Get-Process | Where-Object { $_.Path -like '*esbuild*' } | Stop-Process -Force -ErrorAction SilentlyContinue\"",
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true
+            };
+            using var proc = new Process { StartInfo = psi };
+            proc.Start();
+            proc.WaitForExit(2000);
+        }
+        catch { }
+
+        Thread.Sleep(1000);
     }
 }

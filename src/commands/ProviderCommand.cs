@@ -1,3 +1,4 @@
+using Spectre.Console;
 using System.Text.Json;
 using Studio.Providers;
 
@@ -31,9 +32,15 @@ public sealed class ProviderCommand : ICommand
             case "check":
                 return CheckProvider();
 
+            case "models":
+                return ListModels();
+
+            case "prompt-tier":
+                return SetPromptTier(args.Skip(1).ToArray());
+
             default:
                 Console.WriteLine($"Unknown provider subcommand '{args[0]}'.");
-                Console.WriteLine("Usage: provider [list|config|reset|check]");
+                Console.WriteLine("Usage: provider [list|config|reset|check|models|prompt-tier]");
                 return true;
         }
     }
@@ -51,6 +58,7 @@ public sealed class ProviderCommand : ICommand
             string model = ProjectWorkspace.SelectedProviderModel ?? selected.DefaultModel ?? "custom";
             Console.WriteLine($"Active : {name} ({keyStatus})");
             Console.WriteLine($"Model  : {model}");
+            Console.WriteLine($"Tier   : {ProjectWorkspace.SelectedPromptTier ?? "full"}");
         }
         else
         {
@@ -80,11 +88,14 @@ public sealed class ProviderCommand : ICommand
 
         int keyWidth = all.Max(p => p.IsConfigured ? "key set".Length : "no key".Length);
         keyWidth = Math.Max(keyWidth, "Key".Length);
+        int tierWidth = 7; // "compact" or "full"
 
         // Header
-        string fmt = $" {{0}} {{1}} {{2,-{nameWidth}}}  {{3,-{modelWidth}}}  {{4,-{keyWidth}}}";
-        Console.WriteLine(string.Format(fmt, "", "", "Provider", "Model", "Key"));
-        Console.WriteLine(string.Format(fmt, "", "", new string('-', nameWidth), new string('-', modelWidth), new string('-', keyWidth)));
+        string fmt = $" {{0}} {{1}} {{2,-{nameWidth}}}  {{3,-{modelWidth}}}  {{4,-{keyWidth}}}  {{5,-{tierWidth}}}";
+        Console.WriteLine(string.Format(fmt, "", "", "Provider", "Model", "Key", "Tier"));
+        Console.WriteLine(string.Format(fmt, "", "", new string('-', nameWidth), new string('-', modelWidth), new string('-', keyWidth), new string('-', tierWidth)));
+
+        string globalTier = ProjectWorkspace.SelectedPromptTier ?? "full";
 
         for (int i = 0; i < all.Count; i++)
         {
@@ -93,7 +104,8 @@ public sealed class ProviderCommand : ICommand
             string name = FormatProviderName(provider);
             string pm = GetDisplayModel(provider);
             string keyStatus = provider.IsConfigured ? "key set" : "no key";
-            Console.WriteLine(string.Format(fmt, marker, i, name, pm, keyStatus));
+            string tier = provider.Name.Equals(selected?.Name, StringComparison.OrdinalIgnoreCase) ? globalTier : "-";
+            Console.WriteLine(string.Format(fmt, marker, i, name, pm, keyStatus, tier));
         }
 
         Console.WriteLine();
@@ -187,10 +199,41 @@ public sealed class ProviderCommand : ICommand
                 ProjectWorkspace.SelectedProviderEndpoint = endpointTrimmed;
                 Console.WriteLine($"Endpoint set to {endpointTrimmed}.");
             }
+            else if (ProjectWorkspace.SelectedProviderEndpoint is not null)
+            {
+                Console.WriteLine($"Using {ProjectWorkspace.SelectedProviderEndpoint}.");
+            }
             else
             {
-                ProjectWorkspace.SelectedProviderEndpoint = null;
-                Console.WriteLine("Using default endpoint.");
+                Console.WriteLine($"Using default endpoint ({provider.DefaultEndpoint}).");
+            }
+            Console.WriteLine();
+        }
+
+        // Step: Model List Endpoint (custom only, optional)
+        if (isCustom)
+        {
+            Console.WriteLine($"Step {step++}: Model List Endpoint (optional)");
+            string? currentMle = ProjectWorkspace.SelectedModelListEndpoint;
+            string promptMle = currentMle ?? "(auto)";
+            Console.WriteLine("Leave empty to auto-detect from chat endpoint.");
+            Console.Write($"Models Endpoint ({promptMle}) > ");
+            string? mleInput = ConsoleInput.ReadLineOrAbort();
+            if (mleInput is null) return true;
+            string mleTrimmed = mleInput.Trim();
+            if (mleTrimmed.Length > 0)
+            {
+                ProjectWorkspace.SelectedModelListEndpoint = mleTrimmed;
+                Console.WriteLine($"Models endpoint set to {mleTrimmed}.");
+            }
+            else if (currentMle is not null)
+            {
+                Console.WriteLine($"Using {currentMle}.");
+            }
+            else
+            {
+                ProjectWorkspace.SelectedModelListEndpoint = null;
+                Console.WriteLine("Using auto-detection.");
             }
             Console.WriteLine();
         }
@@ -267,8 +310,21 @@ public sealed class ProviderCommand : ICommand
         }
         else
         {
-            Console.WriteLine("No models fetched from API.");
-            Console.WriteLine($"Model {currentModel ?? "(none)"} preserved.");
+            Console.WriteLine($"Step {step++}: Select Model");
+            Console.WriteLine("No models fetched from API. Enter model name manually.");
+            Console.Write($"Model ({currentModel ?? "none"}) > ");
+            string? manualModel = ConsoleInput.ReadLineOrAbort();
+            if (manualModel is null) return true;
+            string modelTrimmed = manualModel.Trim();
+            if (modelTrimmed.Length > 0)
+            {
+                ProjectWorkspace.SelectedProviderModel = modelTrimmed;
+                Console.WriteLine($"Model set to {modelTrimmed}.");
+            }
+            else
+            {
+                Console.WriteLine($"Model {currentModel ?? "(none)"} preserved.");
+            }
             Console.WriteLine();
         }
 
@@ -335,6 +391,28 @@ public sealed class ProviderCommand : ICommand
         else
         {
             Console.WriteLine("Using automatic context limit.");
+        }
+        Console.WriteLine();
+
+        // Step: Prompt Tier
+        Console.WriteLine($"Step {step++}: Prompt Tier");
+        string currentTier = ProjectWorkspace.SelectedPromptTier ?? "full";
+        Console.Write($"Tier (lean|compact|full) ({currentTier}) > ");
+        string? tierInput = ConsoleInput.ReadLineOrAbort();
+        if (tierInput is null) return true;
+        string tierTrimmed = tierInput.Trim().ToLowerInvariant();
+        if (tierTrimmed is "lean" or "compact" or "full")
+        {
+            ProjectWorkspace.SelectedPromptTier = tierTrimmed;
+            Console.WriteLine($"Prompt tier set to '{tierTrimmed}'.");
+        }
+        else if (tierTrimmed.Length > 0)
+        {
+            Console.WriteLine($"Invalid tier '{tierInput.Trim()}'. Kept '{currentTier}'.");
+        }
+        else
+        {
+            Console.WriteLine($"Using '{currentTier}'.");
         }
         Console.WriteLine();
 
@@ -442,56 +520,164 @@ public sealed class ProviderCommand : ICommand
         return true;
     }
 
+    private bool ListModels()
+    {
+        var provider = ProviderRegistry.GetSelected();
+        if (provider is null)
+        {
+            Console.WriteLine("No provider selected.");
+            return true;
+        }
+
+        string endpoint = ProjectWorkspace.SelectedProviderEndpoint ?? provider.DefaultEndpoint;
+        string? apiKey = Environment.GetEnvironmentVariable($"STUDIO_{provider.Name.ToUpperInvariant()}_KEY");
+        var models = TryFetchModels(endpoint, apiKey);
+
+        if (models is null || models.Count == 0)
+        {
+            Console.WriteLine("No models found.");
+            return true;
+        }
+
+        var table = new Table();
+        table.AddColumns("Model", "Pricing");
+
+        foreach (var m in models.OrderBy(m => m.Id))
+        {
+            string pricing = m.IsFree ? "[green]FREE[/]" : "[yellow]Paid[/]";
+            table.AddRow(m.Id, pricing);
+        }
+
+        AnsiConsole.Write(table);
+        return true;
+    }
+
     private static List<ModelInfo>? TryFetchModels(string? endpoint, string? apiKey)
     {
         if (string.IsNullOrWhiteSpace(endpoint))
             return null;
 
+        var candidates = new List<string>();
+
+        string? customMle = ProjectWorkspace.SelectedModelListEndpoint;
+        if (!string.IsNullOrWhiteSpace(customMle))
+            candidates.Add(customMle.TrimEnd('/'));
+
+        string trimmed = endpoint.TrimEnd('/');
+
+        if (trimmed.EndsWith("/chat/completions"))
+            candidates.Add(trimmed[..^"/chat/completions".Length] + "/models");
+        else if (trimmed.EndsWith("/v1/chat/completions"))
+            candidates.Add(trimmed[..^"/v1/chat/completions".Length] + "/v1/models");
+        else if (trimmed.EndsWith("/models"))
+            candidates.Add(trimmed);
+
+        candidates.Add(trimmed + "/models");
+
         try
         {
-            string modelsUrl;
-            if (endpoint.EndsWith("/chat/completions"))
-                modelsUrl = endpoint[..^"/chat/completions".Length] + "/models";
-            else if (!endpoint.EndsWith("/models"))
-                modelsUrl = endpoint.TrimEnd('/') + "/models";
-            else
-                modelsUrl = endpoint;
+            var uri = new Uri(endpoint);
+            string baseUrl = uri.GetLeftPart(UriPartial.Path).TrimEnd('/');
 
-            using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(5) };
-            if (!string.IsNullOrWhiteSpace(apiKey))
-                client.DefaultRequestHeaders.Authorization =
-                    new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", apiKey);
-            string json = client.GetStringAsync(modelsUrl).GetAwaiter().GetResult();
-
-            using var doc = JsonDocument.Parse(json);
-            if (doc.RootElement.TryGetProperty("data", out JsonElement data))
+            int lastSlash = baseUrl.LastIndexOf('/');
+            if (lastSlash > 8)
             {
+                string parent = baseUrl[..lastSlash];
+                candidates.Add(parent + "/models");
+                if (parent.EndsWith("/v1"))
+                    candidates.Add(parent[..^3] + "/models");
+            }
+
+            string origin = $"{uri.Scheme}://{uri.Authority}";
+            candidates.Add(origin + "/v1/models");
+            candidates.Add(origin + "/api/tags");
+        }
+        catch { }
+
+        using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
+        if (!string.IsNullOrWhiteSpace(apiKey))
+            client.DefaultRequestHeaders.Authorization =
+                new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", apiKey);
+
+        var errors = new List<string>();
+
+        foreach (string url in candidates.Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            try
+            {
+                string json = client.GetStringAsync(url).GetAwaiter().GetResult();
+                using var doc = JsonDocument.Parse(json);
+
                 var models = new List<ModelInfo>();
-                foreach (var item in data.EnumerateArray())
+
+                if (doc.RootElement.TryGetProperty("data", out JsonElement data) && data.ValueKind == JsonValueKind.Array)
                 {
-                    if (!item.TryGetProperty("id", out JsonElement id)) continue;
-
-                    bool isFree = false;
-                    if (item.TryGetProperty("pricing", out JsonElement pricing))
+                    foreach (var item in data.EnumerateArray())
                     {
-                        string prompt = pricing.TryGetProperty("prompt", out JsonElement p) ? p.GetString()! : "0";
-                        string completion = pricing.TryGetProperty("completion", out JsonElement c) ? c.GetString()! : "0";
-                        string request = pricing.TryGetProperty("request", out JsonElement r) ? r.GetString()! : "0";
-                        double discount = pricing.TryGetProperty("discount", out JsonElement d) ? d.GetDouble() : 0;
+                        if (!item.TryGetProperty("id", out JsonElement id)) continue;
 
-                        isFree = discount == 1.0 || (prompt == "0" && completion == "0" && request == "0");
+                        bool isFree = false;
+                        if (item.TryGetProperty("pricing", out JsonElement pricing))
+                        {
+                            string prompt = pricing.TryGetProperty("prompt", out JsonElement p) ? p.GetString()! : "0";
+                            string completion = pricing.TryGetProperty("completion", out JsonElement c) ? c.GetString()! : "0";
+                            string request = pricing.TryGetProperty("request", out JsonElement r) ? r.GetString()! : "0";
+                            double discount = pricing.TryGetProperty("discount", out JsonElement d) ? d.GetDouble() : 0;
+                            isFree = discount == 1.0 || (prompt == "0" && completion == "0" && request == "0");
+                        }
+
+                        models.Add(new ModelInfo(id.GetString()!, isFree));
                     }
-
-                    models.Add(new ModelInfo(id.GetString()!, isFree));
                 }
-                return models.Count > 0 ? models : null;
+                else if (doc.RootElement.TryGetProperty("models", out JsonElement ollamaModels) && ollamaModels.ValueKind == JsonValueKind.Array)
+                {
+                    foreach (var item in ollamaModels.EnumerateArray())
+                    {
+                        if (item.TryGetProperty("name", out JsonElement name))
+                            models.Add(new ModelInfo(name.GetString()!, true));
+                        else if (item.TryGetProperty("model", out JsonElement model))
+                            models.Add(new ModelInfo(model.GetString()!, true));
+                    }
+                }
+
+                if (models.Count > 0)
+                    return models;
+            }
+            catch (Exception ex)
+            {
+                errors.Add($"[{url}] {ex.GetType().Name}: {ex.Message}");
             }
         }
-        catch
-        {
-        }
+
+        Console.Error.WriteLine("Model fetch failed. Tried:");
+        foreach (string err in errors)
+            Console.Error.WriteLine($"  {err}");
 
         return null;
+    }
+
+    private static bool SetPromptTier(string[] args)
+    {
+        string current = ProjectWorkspace.SelectedPromptTier ?? "full";
+
+        if (args.Length == 0)
+        {
+            Console.WriteLine($"Current prompt tier: {current}");
+            Console.WriteLine("Usage: provider prompt-tier [lean|compact|full]");
+            return true;
+        }
+
+        string tier = args[0].ToLowerInvariant();
+        if (tier is not "lean" and not "compact" and not "full")
+        {
+            Console.WriteLine($"Invalid tier '{args[0]}'. Use 'lean', 'compact', or 'full'.");
+            return true;
+        }
+
+        ProjectWorkspace.SelectedPromptTier = tier;
+        ProjectWorkspace.SaveWorkspace();
+        Console.WriteLine($"Prompt tier set to '{tier}'.");
+        return true;
     }
 
     private static string FormatModelDisplay(ModelInfo model) =>

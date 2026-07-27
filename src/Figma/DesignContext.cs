@@ -1,5 +1,4 @@
 using System.Text.Json.Serialization;
-using System.Security.Cryptography;
 using System.Text;
 
 namespace Studio.Figma;
@@ -347,11 +346,13 @@ public static class DesignContextProcessor
 
     private static string HashContent(string content)
     {
-        byte[] bytes = SHA256.HashData(Encoding.UTF8.GetBytes(content));
-        var sb = new StringBuilder(64);
-        foreach (byte b in bytes)
-            sb.Append(b.ToString("x2"));
-        return sb.ToString();
+        uint hash = 2166136261;
+        foreach (char c in content)
+        {
+            hash ^= c;
+            hash *= 16777619;
+        }
+        return hash.ToString("x8");
     }
 
     private static string JsonContent(object obj)
