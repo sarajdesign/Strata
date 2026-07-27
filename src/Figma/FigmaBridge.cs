@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Studio.Logging;
 
 namespace Studio.Figma;
 
@@ -14,6 +15,7 @@ public static class FigmaBridge
             _engine?.Dispose();
             _engine = new FigmaEngine();
             _engine.Start();
+            Logger.Info(LogCategory.System, "Figma relay started");
         }
     }
 
@@ -84,6 +86,7 @@ public static class FigmaBridge
             }
             catch (JsonException ex)
             {
+                Logger.Warning(LogCategory.System, $"Figma invalid JSON: {ex.Message}");
                 return $"Invalid JSON arguments: {ex.Message}";
             }
         }
@@ -91,11 +94,14 @@ public static class FigmaBridge
         try
         {
             var request = Envelope.CreateRequest(method, paramsObj, sessionId);
+            var sw = System.Diagnostics.Stopwatch.StartNew();
             var response = _engine!.Tools.SendToPluginAndWait(_engine.Relay, request, TimeSpan.FromSeconds(timeoutSeconds))
                 .GetAwaiter().GetResult();
+            sw.Stop();
 
             if (response.Kind == MessageKind.Error)
             {
+                Logger.Warning(LogCategory.System, $"Figma tool '{method}' error: {response.Error?.Code} {response.Error?.Message}");
                 if (response.Error?.Code == "METHOD_NOT_FOUND")
                     return $"Plugin has no '{method}' handler. Available tools are handled server-side; try using a different tool name.";
 
@@ -109,14 +115,17 @@ public static class FigmaBridge
             if (string.IsNullOrWhiteSpace(raw))
                 return "Tool returned empty result.";
 
+            Logger.Debug(LogCategory.System, $"Figma '{method}' completed ({sw.ElapsedMilliseconds}ms)");
             return raw;
         }
         catch (TimeoutException)
         {
+            Logger.Warning(LogCategory.System, $"Figma '{method}' timed out ({timeoutSeconds}s)");
             return $"Request '{method}' timed out after {timeoutSeconds}s. Make sure the Figma plugin is open and connected.";
         }
         catch (Exception ex)
         {
+            Logger.Error(LogCategory.System, $"Figma '{method}' failed: {ex.Message}");
             return $"Request '{method}' failed: {ex.Message}";
         }
     }
@@ -128,6 +137,7 @@ public static class FigmaBridge
             _engine.Stop();
             _engine.Dispose();
             _engine = null;
+            Logger.Info(LogCategory.System, "Figma relay stopped");
         }
     }
 }

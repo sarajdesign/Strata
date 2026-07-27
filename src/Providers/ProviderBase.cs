@@ -1,7 +1,9 @@
+using System.Diagnostics;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Studio.Logging;
 using Studio.Tools;
 
 namespace Studio.Providers;
@@ -35,8 +37,18 @@ public abstract class ProviderBase : IProvider
     {
         string system = messages.FirstOrDefault(m => m.Role == "system")?.Content ?? "";
         string user = messages.LastOrDefault(m => m.Role == "user")?.Content ?? "";
+        Logger.Debug(LogCategory.Model, $"ChatAsync ({Name}): {model}", $"{{\"promptLen\":{system.Length + user.Length}}}");
+        var sw = Stopwatch.StartNew();
         return ChatAsync(system, user, model, ct)
-            .ContinueWith(t => new ChatResponse(t.Result, null), ct);
+            .ContinueWith(t =>
+            {
+                sw.Stop();
+                if (t.IsCompletedSuccessfully)
+                    Logger.Debug(LogCategory.Model, $"ChatAsync complete ({Name}): {sw.ElapsedMilliseconds}ms");
+                else if (t.IsFaulted)
+                    Logger.Error(LogCategory.Model, $"ChatAsync failed ({Name}): {t.Exception?.Message}");
+                return new ChatResponse(t.Result, null);
+            }, ct);
     }
 
     protected double? ResolveTemperature() => ProjectWorkspace.SelectedTemperature;
@@ -87,6 +99,7 @@ public abstract class ProviderBase : IProvider
             return (false, attempt);
 
         int delayMs = delayOverride ?? (int)Math.Pow(2, attempt) * 1000 + Jitter.Next(0, 1000);
+        Logger.Warning(LogCategory.Model, $"Retry {attempt}/{maxRetries}: {reason} (waiting {delayMs}ms)");
         Console.Error.WriteLine($"  {reason} Retrying in {delayMs / 1000}s... (attempt {attempt}/{maxRetries})");
         await Task.Delay(delayMs);
         return (true, attempt);

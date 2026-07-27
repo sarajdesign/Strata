@@ -1,3 +1,5 @@
+using Studio.Logging;
+
 namespace Studio.Skills;
 
 public static class SkillSelector
@@ -6,7 +8,9 @@ public static class SkillSelector
 
     public static IReadOnlyList<SkillInfo> GetAll()
     {
-        return SkillLoader.LoadAll();
+        var all = SkillLoader.LoadAll();
+        Logger.Debug(LogCategory.Skill, $"Loaded {all.Count} skills");
+        return all;
     }
 
     public static string BuildSystemPrompt(string userPrompt, string? target, IReadOnlyList<SkillInfo> registry, SystemPromptTier tier = SystemPromptTier.Full)

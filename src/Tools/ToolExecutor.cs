@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
+using Studio.Indexer;
+using Studio.Logging;
 using Studio.Skills;
 
 namespace Studio.Tools;
@@ -10,9 +12,10 @@ public static class ToolExecutor
     private static readonly List<int> BackgroundPids = [];
     public static string Execute(ToolCall call)
     {
+        var sw = Stopwatch.StartNew();
         try
         {
-            return call.Name.ToLowerInvariant() switch
+            string result = call.Name.ToLowerInvariant() switch
             {
                 "write" => ExecuteWrite(call.Arguments),
                 "edit" => ExecuteEdit(call.Arguments),
@@ -30,9 +33,15 @@ public static class ToolExecutor
                 "request_decision" => ExecuteRequestDecision(call.Arguments),
                 _ => $"Unknown tool: {call.Name}"
             };
+            sw.Stop();
+            Logger.Info(LogCategory.Tool, $"{call.Name} ({sw.ElapsedMilliseconds}ms)",
+                $"{{\"resultLen\":{result.Length}}}");
+            return result;
         }
         catch (Exception ex)
         {
+            sw.Stop();
+            Logger.Error(LogCategory.Tool, $"{call.Name} failed ({sw.ElapsedMilliseconds}ms): {ex.Message}");
             return $"Error executing {call.Name}: {ex.Message}";
         }
     }
@@ -54,6 +63,8 @@ public static class ToolExecutor
 
         bool existed = File.Exists(filePath);
         File.WriteAllText(filePath, content);
+
+        WorkspaceIndex.Instance.InvalidateTree();
 
         return existed
             ? $"File overwritten: {filePath}"
@@ -83,6 +94,8 @@ public static class ToolExecutor
 
         text = text[..index] + newString + text[(index + oldString.Length)..];
         File.WriteAllText(filePath, text);
+
+        WorkspaceIndex.Instance.InvalidateTree();
 
         return $"Edited {filePath}";
     }
@@ -481,11 +494,17 @@ public static class ToolExecutor
 
         var existing = Rules.DecisionStore.FindById(key);
         if (existing is not null)
+        {
+            Logger.Info(LogCategory.Decision, $"Decision reused: {key} → {existing.Answer}");
             return $"RECORDED: decision '{key}' already exists — answer is '{existing.Answer}'. Reusing previous decision without prompting.";
+        }
 
         existing = Rules.DecisionStore.FindByQuestion(question);
         if (existing is not null)
+        {
+            Logger.Info(LogCategory.Decision, $"Decision reused by question: {existing.Id} → {existing.Answer}");
             return $"RECORDED: decision for this question already exists (key '{existing.Id}') — answer is '{existing.Answer}'. Reusing previous decision without prompting.";
+        }
 
         Console.WriteLine();
         Console.WriteLine($"? {question}");

@@ -1,51 +1,25 @@
 using System.Text;
+using Studio.Indexer;
+using Studio.Logging;
 
 namespace Studio.Rules;
 
 public static class DecisionStore
 {
-    private static List<DecisionRecord>? _cache;
-    private static string _decisionsDir = string.Empty;
-
     public static string DecisionsDirectory =>
         Path.Combine(ProjectWorkspace.RootDirectory, ".studio", "decisions");
 
-    public static IReadOnlyList<DecisionRecord> LoadAll()
-    {
-        string dir = DecisionsDirectory;
-        if (_cache is not null && dir == _decisionsDir)
-            return _cache;
+    public static IReadOnlyList<DecisionRecord> LoadAll() =>
+        WorkspaceIndex.Instance.GetDecisions();
 
-        _decisionsDir = dir;
-        _cache = [];
+    public static void Invalidate() =>
+        WorkspaceIndex.Instance.Invalidate("decisions");
 
-        if (!Directory.Exists(dir))
-            return _cache;
+    public static DecisionRecord? FindById(string id) =>
+        WorkspaceIndex.Instance.FindDecision(id);
 
-        _cache = Directory.GetFiles(dir, "*.md")
-            .AsParallel()
-            .Select(file => ParseDecisionFile(file))
-            .Where(d => d is not null)
-            .Cast<DecisionRecord>()
-            .ToList();
-
-        return _cache;
-    }
-
-    public static void Invalidate() => _cache = null;
-
-    public static DecisionRecord? FindById(string id)
-    {
-        return LoadAll().FirstOrDefault(d =>
-            d.Id.Equals(id, StringComparison.OrdinalIgnoreCase));
-    }
-
-    public static DecisionRecord? FindByQuestion(string question)
-    {
-        string normalized = question.Trim().ToLowerInvariant();
-        return LoadAll().FirstOrDefault(d =>
-            d.Question.Trim().ToLowerInvariant() == normalized);
-    }
+    public static DecisionRecord? FindByQuestion(string question) =>
+        WorkspaceIndex.Instance.FindDecisionByQuestion(question);
 
     public static DecisionRecord Save(string id, string question, string answer, List<string> options, string? context, string? project, string? target)
     {
@@ -74,6 +48,7 @@ public static class DecisionStore
         File.WriteAllText(filePath, sb.ToString());
 
         Invalidate();
+        Logger.Info(LogCategory.Decision, $"Decision saved: {id} → {answer} (project={project}, target={target})");
         return record;
     }
 
@@ -81,29 +56,9 @@ public static class DecisionStore
 
     public static IReadOnlyList<DecisionRecord> Search(string query, string? target = null)
     {
-        var decisions = LoadAll();
-        string q = query.Trim().ToLowerInvariant();
-
-        return decisions.Where(d =>
-        {
-            if (target is not null &&
-                !string.IsNullOrWhiteSpace(d.Target) &&
-                !d.Target.Equals(target, StringComparison.OrdinalIgnoreCase))
-                return false;
-
-            if (d.Id.Contains(q, StringComparison.OrdinalIgnoreCase))
-                return true;
-            if (d.Question.Contains(q, StringComparison.OrdinalIgnoreCase))
-                return true;
-            if (d.Context is not null && d.Context.Contains(q, StringComparison.OrdinalIgnoreCase))
-                return true;
-            if (d.Answer.Contains(q, StringComparison.OrdinalIgnoreCase))
-                return true;
-            if (d.Project is not null && d.Project.Contains(q, StringComparison.OrdinalIgnoreCase))
-                return true;
-
-            return false;
-        }).ToList();
+        var results = WorkspaceIndex.Instance.SearchDecisions(query, target);
+        Logger.Debug(LogCategory.Decision, $"Search('{query}'{(target is not null ? $", {target}" : "")}): {results.Count} results");
+        return results;
     }
 
     public static string FormatForSystemPrompt()
@@ -137,7 +92,7 @@ public static class DecisionStore
         return sb.ToString();
     }
 
-    private static DecisionRecord? ParseDecisionFile(string filePath)
+    internal static DecisionRecord? ParseDecisionFile(string filePath)
     {
         string text = File.ReadAllText(filePath);
 

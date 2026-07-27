@@ -1,3 +1,5 @@
+using Studio.Logging;
+
 namespace Studio.Rules;
 
 public static class RuleEngine
@@ -12,6 +14,7 @@ public static class RuleEngine
             r.Targets.Count == 0 ||
             r.Targets.Any(t => t.Equals(target, StringComparison.OrdinalIgnoreCase))).ToList();
 
+        Logger.Debug(LogCategory.Rule, $"GetApplicableRules({target}): {matched.Count}/{all.Count} matched");
         return matched;
     }
 
@@ -33,6 +36,7 @@ public static class RuleEngine
             .OrderByDescending(r => r.Priority)
             .ToList();
 
+        Logger.Debug(LogCategory.Rule, $"BuildRuleSet({target}): {filtered.Count} rules after resolution");
         return filtered;
     }
 

@@ -1,3 +1,5 @@
+using Studio.Indexer;
+
 namespace Studio.Prompts;
 
 public sealed class PromptTemplate
@@ -45,6 +47,7 @@ public static class PromptStore
         frontmatter += "---\n\n";
         string content = frontmatter + template.Body;
         File.WriteAllText(Path.Combine(StoreDir, $"{template.Name}.md"), content);
+        WorkspaceIndex.Instance.Invalidate("prompts");
     }
 
     public static bool Delete(string name)
@@ -52,6 +55,7 @@ public static class PromptStore
         string path = Path.Combine(StoreDir, $"{name}.md");
         if (!File.Exists(path)) return false;
         File.Delete(path);
+        WorkspaceIndex.Instance.Invalidate("prompts");
         return true;
     }
 
@@ -63,7 +67,7 @@ public static class PromptStore
         return result;
     }
 
-    private static PromptTemplate? LoadFromFile(string path)
+    internal static PromptTemplate? LoadFromFile(string path)
     {
         string text = File.ReadAllText(path);
         if (!text.StartsWith("---")) return null;
@@ -108,6 +112,7 @@ public static class PromptStore
         EnsureDir();
         string path = Path.Combine(StoreDir, $"{name}.md");
         File.WriteAllText(path, $"---\nname: {name}\n---\n\n{content}");
+        WorkspaceIndex.Instance.Invalidate("prompts");
         return path;
     }
 }

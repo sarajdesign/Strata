@@ -1,44 +1,19 @@
+using Studio.Indexer;
+
 namespace Studio.Skills;
 
 public static class SkillLoader
 {
-    private static List<SkillInfo>? _cache;
-    private static string _skillsDir = string.Empty;
-
     public static string SkillsDirectory =>
         Path.Combine(ProjectWorkspace.RootDirectory, ".studio", "skills");
 
-    public static IReadOnlyList<SkillInfo> LoadAll()
-    {
-        string dir = SkillsDirectory;
-        if (_cache is not null && dir == _skillsDir)
-            return _cache;
+    public static IReadOnlyList<SkillInfo> LoadAll() =>
+        WorkspaceIndex.Instance.GetSkills();
 
-        _skillsDir = dir;
-        _cache = [];
+    public static void Invalidate() =>
+        WorkspaceIndex.Instance.Invalidate("skills");
 
-        if (!Directory.Exists(dir))
-            return _cache;
-
-        var allFiles = new List<(string path, SkillSourceType type)>();
-        allFiles.AddRange(Directory.GetFiles(dir, "*.md").Select(f => (f, SkillSourceType.Flat)));
-        allFiles.AddRange(Directory.GetDirectories(dir)
-            .Select(d => (Path.Combine(d, "SKILL.md"), SkillSourceType.Directory))
-            .Where(t => File.Exists(t.Item1)));
-
-        _cache = allFiles
-            .AsParallel()
-            .Select(t => ParseSkillFile(t.path, t.type))
-            .Where(s => s is not null)
-            .Cast<SkillInfo>()
-            .ToList();
-
-        return _cache;
-    }
-
-    public static void Invalidate() => _cache = null;
-
-    private static SkillInfo? ParseSkillFile(string filePath, SkillSourceType sourceType)
+    internal static SkillInfo? ParseSkillFile(string filePath, SkillSourceType sourceType)
     {
         string text = File.ReadAllText(filePath);
 

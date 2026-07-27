@@ -1,6 +1,8 @@
 using System.Net.Http.Headers;
 using Spectre.Console;
 using Studio.Commands;
+using Studio.Indexer;
+using Studio.Logging;
 using Studio.Providers;
 using Studio.Rules;
 using Studio.Sessions;
@@ -28,6 +30,7 @@ internal static class Program
         { "session", new SessionCommand() },
         { "prompt", new PromptCommand() },
         { "scaffold", new ScaffoldCommand() },
+        { "log", new LogCommand() },
         { "exit", new ExitCommand() }
     };
 
@@ -36,6 +39,11 @@ internal static class Program
     static void Main()
     {
         Console.Title = "Studio";
+        Logger.Info(LogCategory.System, "Studio started");
+
+        WorkspaceIndex.Instance.Initialize();
+        Logger.Debug(LogCategory.System, $"Indexer: {WorkspaceIndex.Instance.GetSkills().Count} skills, {WorkspaceIndex.Instance.GetRules().Count} rules, {WorkspaceIndex.Instance.GetDecisions().Count} decisions");
+
         ProjectWorkspace.RestoreSelection();
         DotEnv.Load();
 
@@ -49,10 +57,12 @@ internal static class Program
                     ? SessionRecord.GenerateName(_currentSession.Id)
                     : _currentSession.Label;
                 Console.WriteLine($"Resumed session {name} ({_currentSession.MessageCount} messages)");
+                Logger.Info(LogCategory.Session, $"Resumed session {name} ({_currentSession.MessageCount} messages)");
             }
         }
 
         SkillReconciler.ReconcileAll();
+        WorkspaceIndex.Instance.Invalidate("skills");
         EnsureDefaultRules();
 
         if (ProjectWorkspace.SelectedProjectDirectory is not null && !Figma.FigmaBridge.IsRunning)
@@ -137,6 +147,7 @@ internal static class Program
         {
             _currentSession = new SessionRecord { Target = target ?? "" };
             _currentSession.Label = SessionRecord.GenerateName(_currentSession.Id);
+            Logger.Info(LogCategory.Session, $"New session {_currentSession.Label} ({_currentSession.Id}) target={target}");
         }
 
         var messages = new List<ChatMessage>();
@@ -186,13 +197,25 @@ internal static class Program
                 _ => "full"
             };
             AnsiConsole.MarkupLine($"[dim]Provider: {provider.DisplayName} | Model: {model} | Tier: {tierLabel}[/]");
+            Logger.Info(LogCategory.Model, $"Init: {provider.DisplayName} / {model} / {tierLabel}");
 
             if (skills.Count > 0)
-                AnsiConsole.MarkupLine($"[dim]Skills: {skills.Count} loaded ({string.Join(", ", skills.Take(5).Select(s => s.Name))}{(skills.Count > 5 ? ", ..." : "")})[/]");
+            {
+                string skillList = string.Join(", ", skills.Take(5).Select(s => s.Name));
+                AnsiConsole.MarkupLine($"[dim]Skills: {skills.Count} loaded ({skillList}{(skills.Count > 5 ? ", ..." : "")})[/]");
+                Logger.Info(LogCategory.Skill, $"Skills loaded: {skills.Count} ({skillList})");
+            }
             if (rules.Count > 0)
-                AnsiConsole.MarkupLine($"[dim]Rules: {rules.Count} applied ({string.Join(", ", rules.Take(5).Select(r => r.Name))}{(rules.Count > 5 ? ", ..." : "")})[/]");
+            {
+                string ruleList = string.Join(", ", rules.Take(5).Select(r => r.Name));
+                AnsiConsole.MarkupLine($"[dim]Rules: {rules.Count} applied ({ruleList}{(rules.Count > 5 ? ", ..." : "")})[/]");
+                Logger.Info(LogCategory.Rule, $"Rules applied: {rules.Count} ({ruleList})");
+            }
             if (decisions.Count > 0)
+            {
                 AnsiConsole.MarkupLine($"[dim]Decisions: {decisions.Count} recorded[/]");
+                Logger.Info(LogCategory.Decision, $"Decisions available: {decisions.Count}");
+            }
         }
         else if (_currentSession.Messages.Count > 0)
         {
@@ -251,6 +274,7 @@ internal static class Program
                 {
                     string usageStr = $"Tokens: {(response.PromptTokens?.ToString() ?? "?")}↑ {(response.CompletionTokens?.ToString() ?? "?")}↓";
                     AnsiConsole.MarkupLine($"[dim]{usageStr}[/]");
+                    Logger.Debug(LogCategory.Model, $"{usageStr} (iteration {iteration})");
 
                     if (response.PromptTokens.HasValue && response.PromptTokens.Value > (int)(GetContextLimit(model) * 0.8))
                         CompactMessages(messages, _currentSession);
@@ -261,6 +285,7 @@ internal static class Program
                     messages.Add(new ChatMessage("assistant", response.Content, response.ToolCalls));
                     _currentSession.Messages.Add(new SessionMessage { Role = "assistant", Content = response.Content ?? "" });
 
+                    Logger.Debug(LogCategory.Model, $"Tool calls: {response.ToolCalls.Count} ({string.Join(", ", response.ToolCalls.Select(tc => tc.Name))})");
                     foreach (var tc in response.ToolCalls)
                     {
                         AnsiConsole.MarkupLine($"  [bold cyan]{tc.Name}[/] {DescribeToolCall(tc)}");
@@ -275,10 +300,12 @@ internal static class Program
                     {
                         AnsiConsole.MarkupLine($"[white]{response.Content.EscapeMarkup()}[/]");
                         _currentSession.Messages.Add(new SessionMessage { Role = "assistant", Content = response.Content });
+                        Logger.Debug(LogCategory.Model, $"Response ({response.Content.Length} chars)");
                     }
                     else
                     {
                         AnsiConsole.MarkupLine("[yellow]Model returned empty response. Try rephrasing or check provider status.[/]");
+                        Logger.Warning(LogCategory.Model, "Empty response from model");
                     }
                     break;
                 }
@@ -286,9 +313,11 @@ internal static class Program
 
             _currentSession.MessageCount = _currentSession.Messages.Count;
             SessionStore.Save(_currentSession);
+            Logger.Debug(LogCategory.Session, $"Session saved ({_currentSession.MessageCount} messages)");
         }
         catch (Exception ex)
         {
+            Logger.Error(LogCategory.System, $"HandlePrompt error: {ex.Message}");
             AnsiConsole.MarkupLine($"[red]Error:[/] {ex.Message}");
         }
 
@@ -514,6 +543,9 @@ internal static class Program
         }
 
         if (added)
+        {
             Rules.RuleLoader.Invalidate();
+            WorkspaceIndex.Instance.Invalidate("rules");
+        }
     }
 }

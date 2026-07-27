@@ -1,40 +1,19 @@
-using System.Text.RegularExpressions;
+using Studio.Indexer;
 
 namespace Studio.Rules;
 
 public static class RuleLoader
 {
-    private static List<RuleRecord>? _cache;
-    private static string _rulesDir = string.Empty;
-
     public static string RulesDirectory =>
         Path.Combine(ProjectWorkspace.RootDirectory, ".studio", "rules");
 
-    public static IReadOnlyList<RuleRecord> LoadAll()
-    {
-        string dir = RulesDirectory;
-        if (_cache is not null && dir == _rulesDir)
-            return _cache;
+    public static IReadOnlyList<RuleRecord> LoadAll() =>
+        WorkspaceIndex.Instance.GetRules();
 
-        _rulesDir = dir;
-        _cache = [];
+    public static void Invalidate() =>
+        WorkspaceIndex.Instance.Invalidate("rules");
 
-        if (!Directory.Exists(dir))
-            return _cache;
-
-        _cache = Directory.GetFiles(dir, "*.md")
-            .AsParallel()
-            .Select(file => ParseRuleFile(file))
-            .Where(r => r is not null)
-            .Cast<RuleRecord>()
-            .ToList();
-
-        return _cache;
-    }
-
-    public static void Invalidate() => _cache = null;
-
-    private static RuleRecord? ParseRuleFile(string filePath)
+    internal static RuleRecord? ParseRuleFile(string filePath)
     {
         string text = File.ReadAllText(filePath);
 
