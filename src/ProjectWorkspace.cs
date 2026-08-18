@@ -40,6 +40,10 @@ public static class ProjectWorkspace
 
     public static string? SelectedPromptTier { get; set; }
 
+    public static string? SelectedVisionProvider { get; set; }
+    public static string? SelectedVisionModel { get; set; }
+    public static string? SelectedVisionEndpoint { get; set; }
+
     public static IReadOnlyList<ProjectInfo> GetProjects()
     {
         List<ProjectInfo> projects = [];
@@ -109,6 +113,12 @@ public static class ProjectWorkspace
                 .TryGetProperty("contextLimit", out JsonElement l) && l.ValueKind == JsonValueKind.Number ? l.GetInt32() : null;
             SelectedPromptTier = rootDoc.RootElement
                 .TryGetProperty("promptTier", out JsonElement pt) ? pt.GetString() : null;
+            SelectedVisionProvider = rootDoc.RootElement
+                .TryGetProperty("visionProvider", out JsonElement vp) ? vp.GetString() : null;
+            SelectedVisionModel = rootDoc.RootElement
+                .TryGetProperty("visionModel", out JsonElement vm) ? vm.GetString() : null;
+            SelectedVisionEndpoint = rootDoc.RootElement
+                .TryGetProperty("visionEndpoint", out JsonElement ve) ? ve.GetString() : null;
 
             // Read selected project
             string? selectedProject = rootDoc.RootElement
@@ -156,6 +166,12 @@ public static class ProjectWorkspace
                 SelectedContextLimit = l.GetInt32();
             if (doc.RootElement.TryGetProperty("promptTier", out JsonElement pt))
                 SelectedPromptTier = pt.GetString();
+            if (doc.RootElement.TryGetProperty("visionProvider", out JsonElement vp))
+                SelectedVisionProvider = vp.GetString();
+            if (doc.RootElement.TryGetProperty("visionModel", out JsonElement vm))
+                SelectedVisionModel = vm.GetString();
+            if (doc.RootElement.TryGetProperty("visionEndpoint", out JsonElement ve))
+                SelectedVisionEndpoint = ve.GetString();
         }
         catch (JsonException)
         {
@@ -216,7 +232,10 @@ public static class ProjectWorkspace
                 modelAlias = SelectedModelAlias,
                 temperature = SelectedTemperature,
                 contextLimit = SelectedContextLimit,
-                promptTier = SelectedPromptTier
+                promptTier = SelectedPromptTier,
+                visionProvider = SelectedVisionProvider,
+                visionModel = SelectedVisionModel,
+                visionEndpoint = SelectedVisionEndpoint
             },
             new JsonSerializerOptions { WriteIndented = true, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull });
 
@@ -253,6 +272,12 @@ public static class ProjectWorkspace
                     .TryGetProperty("contextLimit", out JsonElement l) && l.ValueKind == JsonValueKind.Number ? l.GetInt32() : null;
                 SelectedPromptTier = doc.RootElement
                     .TryGetProperty("promptTier", out JsonElement pt) ? pt.GetString() : null;
+                SelectedVisionProvider = doc.RootElement
+                    .TryGetProperty("visionProvider", out JsonElement vp) ? vp.GetString() : null;
+                SelectedVisionModel = doc.RootElement
+                    .TryGetProperty("visionModel", out JsonElement vm) ? vm.GetString() : null;
+                SelectedVisionEndpoint = doc.RootElement
+                    .TryGetProperty("visionEndpoint", out JsonElement ve) ? ve.GetString() : null;
             }
             catch (JsonException) { }
         }
@@ -282,6 +307,9 @@ public static class ProjectWorkspace
         double? existingTemperature = null;
         int? existingContextLimit = null;
         string? existingPromptTier = null;
+        string? existingVisionProvider = null;
+        string? existingVisionModel = null;
+        string? existingVisionEndpoint = null;
 
         if (File.Exists(RootWorkspaceFilePath))
         {
@@ -306,6 +334,12 @@ public static class ProjectWorkspace
                     ? l.GetInt32() : null;
                 existingPromptTier = doc.RootElement.TryGetProperty("promptTier", out JsonElement pt)
                     ? pt.GetString() : null;
+                existingVisionProvider = doc.RootElement.TryGetProperty("visionProvider", out JsonElement vp)
+                    ? vp.GetString() : null;
+                existingVisionModel = doc.RootElement.TryGetProperty("visionModel", out JsonElement vm)
+                    ? vm.GetString() : null;
+                existingVisionEndpoint = doc.RootElement.TryGetProperty("visionEndpoint", out JsonElement ve)
+                    ? ve.GetString() : null;
             }
             catch (JsonException) { }
         }
@@ -322,7 +356,10 @@ public static class ProjectWorkspace
                 modelAlias = existingAlias ?? SelectedModelAlias,
                 temperature = existingTemperature ?? SelectedTemperature,
                 contextLimit = existingContextLimit ?? SelectedContextLimit,
-                promptTier = existingPromptTier ?? SelectedPromptTier
+                promptTier = existingPromptTier ?? SelectedPromptTier,
+                visionProvider = existingVisionProvider ?? SelectedVisionProvider,
+                visionModel = existingVisionModel ?? SelectedVisionModel,
+                visionEndpoint = existingVisionEndpoint ?? SelectedVisionEndpoint
             },
             new JsonSerializerOptions { WriteIndented = true, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull });
 

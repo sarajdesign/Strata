@@ -153,7 +153,8 @@ function serializeContextNode(node, detail, maxDepth, depth, dedupe, seenCompone
 function hashPaints(paints) {
   return 'fill_' + simpleHash(JSON.stringify(paints.map(p => ({
     type: p.type, color: p.type === 'SOLID' ? colorToString(p.color) : undefined,
-    opacity: p.opacity !== 1 ? p.opacity : undefined
+    opacity: p.opacity !== 1 ? p.opacity : undefined,
+    visible: p.visible === false ? false : undefined
   })))).slice(0, 8);
 }
 
@@ -166,6 +167,7 @@ function simplifyPaints(paints) {
     const base = { type: p.type };
     if (p.type === 'SOLID' && p.color) base.color = colorToString(p.color);
     if (p.opacity !== 1) base.opacity = p.opacity;
+    if (p.visible === false) base.visible = false;
     return base;
   });
 }
@@ -219,6 +221,7 @@ function serializePaints(paints) {
   if (!paints || paints.length === 0) return undefined;
   return paints.map(p => {
     const base = { type: p.type, opacity: p.opacity !== 1 ? p.opacity : undefined };
+    if (p.visible === false) base.visible = false;
     if (p.type === 'SOLID') {
       base.color = serializeColor(p.color);
     }
@@ -507,7 +510,30 @@ const handlers = {
     };
   },
 
-  get_design_context(params) {
+  async render_image(params) {
+    const nodeId = params && params.nodeId;
+    if (!nodeId) throw new Error('nodeId is required');
+    const node = await figma.getNodeByIdAsync(nodeId);
+    if (!node) throw new Error(`Node '${nodeId}' not found`);
+    const format = (params && params.format) || 'png';
+    const scale = (params && params.scale) || 2;
+    const bytes = await node.exportAsync({ format: format.toUpperCase(), scale });
+    let binary = '';
+    for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+    const base64 = btoa(binary);
+    const mime = format === 'jpg' ? 'jpeg' : format;
+    return {
+      nodeId,
+      format,
+      scale,
+      width: node.width,
+      height: node.height,
+      dataUrl: `data:image/${mime};base64,${base64}`,
+      sizeBytes: bytes.length
+    };
+  },
+
+  async get_design_context(params) {
     const nodeId = params && params.nodeId;
     const detailStr = (params && params.detail) || 'full';
     const maxDepth = (params && params.maxDepth) || -1;
@@ -518,7 +544,7 @@ const handlers = {
 
     let pages;
     if (nodeId) {
-      const node = figma.getNodeById(nodeId);
+      const node = await figma.getNodeByIdAsync(nodeId);
       if (!node) throw new Error(`Node '${nodeId}' not found`);
       pages = 'children' in node && Array.isArray(node.children) ? node.children : [node];
     } else {

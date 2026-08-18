@@ -25,6 +25,7 @@ internal static class Program
         { "view", new ViewCommand() },
         { "delete", new DeleteCommand() },
         { "figma", new FigmaCommand() },
+        { "verify", new VerifyCommand() },
         { "provider", new ProviderCommand() },
         { "skill", new SkillCommand() },
         { "rule", new RuleCommand() },
@@ -77,7 +78,7 @@ internal static class Program
             Figma.FigmaBridge.GetActiveSessionId();
         }
 
-        AnsiConsole.MarkupLine("[bold yellow]Studio[/] > Type \"[italic]help[/]\" to view commands.");
+        AnsiConsole.MarkupLine("[bold yellow]Studio[/] > Type \"[italic]/help[/]\" to view commands. Prefix commands with [italic]/[/] to distinguish from prompts.");
 
         bool running = true;
 
@@ -106,19 +107,29 @@ internal static class Program
             }
 
             string trimmed = input.Trim();
-            string[] parts = trimmed.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+
+            bool isCommand = trimmed.StartsWith('/');
+            string lookup = isCommand ? trimmed[1..].TrimStart() : trimmed;
+            string[] parts = lookup.Split(' ', StringSplitOptions.RemoveEmptyEntries);
             string commandName = parts[0];
 
             PromptCommand.LastPrompt = trimmed;
 
-            if (Commands.TryGetValue(commandName, out ICommand? command))
+            if (isCommand)
             {
-                string[] args = parts.Skip(1).ToArray();
-                running = command.Execute(args);
+                if (Commands.TryGetValue(commandName, out ICommand? command))
+                {
+                    string[] args = parts.Skip(1).ToArray();
+                    running = command.Execute(args);
+                }
+                else
+                {
+                    Console.WriteLine($"Unknown command '{commandName}'. Type 'help' to view available commands.");
+                }
             }
             else if (ProjectWorkspace.SelectedProjectName is null)
             {
-                Console.WriteLine("Select a project first. Run \"init\" or \"select\".");
+                Console.WriteLine("Select a project first. Run \"/init\" or \"/select\".");
             }
             else
             {
@@ -144,7 +155,7 @@ internal static class Program
 
         ReadCache.Clear();
 
-        string? target = GetProjectTarget();
+        string? target = AdapterRegistry.GetProjectTarget();
         string model = ProjectWorkspace.SelectedProviderModel ?? provider.DefaultModel ?? "default";
         var tools = ToolRegistry.GetAll().ToList();
 
@@ -283,7 +294,7 @@ internal static class Program
                     AnsiConsole.MarkupLine($"[dim]{usageStr}[/]");
                     Logger.Debug(LogCategory.Model, $"{usageStr} (iteration {iteration})");
 
-                    if (response.PromptTokens.HasValue && response.PromptTokens.Value > (int)(GetContextLimit(model) * 0.8))
+                    if (response.PromptTokens.HasValue && response.PromptTokens.Value > (int)(GetContextLimit(model) * 0.7))
                         CompactMessages(messages, _currentSession);
                 }
 
@@ -296,7 +307,30 @@ internal static class Program
                     foreach (var tc in response.ToolCalls)
                     {
                         AnsiConsole.MarkupLine($"  [bold cyan]{tc.Name}[/] {DescribeToolCall(tc)}");
-                        string result = ToolExecutor.Execute(tc);
+
+                        string result;
+                        var toolCts = new CancellationTokenSource();
+                        toolCts.CancelAfter(TimeSpan.FromSeconds(120));
+
+                        try
+                        {
+                            result = Task.Run(() => ToolExecutor.Execute(tc), toolCts.Token)
+                                .WaitAsync(toolCts.Token)
+                                .GetAwaiter().GetResult();
+                        }
+                        catch (OperationCanceledException)
+                        {
+                            result = $"ERROR: Tool '{tc.Name}' timed out after 120 seconds.";
+                            Logger.Warning(LogCategory.Tool, $"Tool timed out: {tc.Name}");
+                        }
+
+                        const int MaxToolResultChars = 100000;
+                        if (result.Length > MaxToolResultChars)
+                        {
+                            result = result[..MaxToolResultChars] +
+                                $"\n\n[Tool output truncated from {result.Length} chars. Use read with offset/limit or more specific tool arguments to view the rest.]";
+                        }
+
                         messages.Add(new ChatMessage("tool", result, ToolCallId: tc.Id));
                         _currentSession.Messages.Add(new SessionMessage { Role = "tool", Content = result });
                     }
@@ -371,7 +405,8 @@ internal static class Program
         try
         {
             using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
-            var resp = client.GetAsync("https://openrouter.ai/api/v1/models").GetAwaiter().GetResult();
+        client.DefaultRequestHeaders.UserAgent.TryParseAdd("opencode/0.1.0");
+        var resp = client.GetAsync("https://openrouter.ai/api/v1/models").GetAwaiter().GetResult();
             if (!resp.IsSuccessStatusCode)
                 return;
 
@@ -409,6 +444,7 @@ internal static class Program
         try
         {
             using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(5) };
+            client.DefaultRequestHeaders.UserAgent.TryParseAdd("opencode/0.1.0");
 
             if (!string.IsNullOrWhiteSpace(provider.ApiKey))
                 client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", provider.ApiKey);
@@ -505,26 +541,6 @@ internal static class Program
         }
         catch { }
         return tc.Name;
-    }
-
-    private static string? GetProjectTarget()
-    {
-        if (ProjectWorkspace.SelectedProjectDirectory is null)
-            return null;
-
-        string studioFile = Path.Combine(ProjectWorkspace.SelectedProjectDirectory, ".studio", "studio.json");
-        if (!File.Exists(studioFile))
-            return null;
-
-        try
-        {
-            using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(studioFile));
-            return doc.RootElement.TryGetProperty("target", out var t) ? t.GetString() : null;
-        }
-        catch
-        {
-            return null;
-        }
     }
 
     private static void EnsureDefaultRules()

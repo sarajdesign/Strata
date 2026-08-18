@@ -154,7 +154,7 @@ public static class ToolRegistry
 
         tools.Add(new ToolDefinition(
             Name: "figma_get_design_context",
-            Description: "Get structured design data. Optional: nodeId, detail (minimal/compact/full), maxDepth.",
+            Description: "Get RAW structured design data directly (NOT cached). Prefer figma_get_design which caches the full context into a temp file for cheap design_lookup. Optional: nodeId, detail (minimal/compact/full), maxDepth.",
             Parameters: new Dictionary<string, JsonElement>
             {
                 ["nodeId"] = JsonDocument.Parse(JsonSerializer.Serialize(new
@@ -179,13 +179,13 @@ public static class ToolRegistry
 
         tools.Add(new ToolDefinition(
             Name: "figma_get_design",
-            Description: "CONSOLIDATED: check relay, get selection, and fetch design context in one call. Prefer over individual figma calls.",
+            Description: "CONSOLIDATED: check relay, get selection, fetch design context, and CACHE the full design to a temp file (.studio/design-cache.json). Returns a compact structure index + cache path. Do this ONCE per task, then use design_lookup to inspect specific parts instead of re-fetching.",
             Parameters: new Dictionary<string, JsonElement>
             {
                 ["detail"] = JsonDocument.Parse(JsonSerializer.Serialize(new
                 {
                     type = "string",
-                    description = "'minimal', 'compact', or 'full'. Default: 'compact'",
+                    description = "'minimal', 'compact', or 'full'. Default: 'full' (richest; recommended since lookups are cached)",
                     @enum = new[] { "minimal", "compact", "full" }
                 })).RootElement.Clone(),
                 ["maxDepth"] = JsonDocument.Parse(JsonSerializer.Serialize(new
@@ -194,6 +194,57 @@ public static class ToolRegistry
                     description = "Max traversal depth. -1 = unlimited."
                 })).RootElement.Clone()
             },
+            Required: []
+        ));
+
+        tools.Add(new ToolDefinition(
+            Name: "figma_get_design_image",
+            Description: "Render a Figma node as a base64 image for external use (e.g. user assets). NOTE: you are a TEXT-only model and cannot see images, so do NOT call this to inspect the design yourself - use figma_get_design / figma_get_design_context for design data. verify_design handles rendering internally. Returns base64 data URL. Requires nodeId from get_selection or get_design_context.",
+            Parameters: new Dictionary<string, JsonElement>
+            {
+                ["nodeId"] = JsonDocument.Parse(JsonSerializer.Serialize(new
+                {
+                    type = "string",
+                    description = "Node ID to render (required)"
+                })).RootElement.Clone(),
+                ["format"] = JsonDocument.Parse(JsonSerializer.Serialize(new
+                {
+                    type = "string",
+                    description = "'png', 'jpg', or 'svg'. Default: 'png'",
+                    @enum = new[] { "png", "jpg", "svg" }
+                })).RootElement.Clone(),
+                ["scale"] = JsonDocument.Parse(JsonSerializer.Serialize(new
+                {
+                    type = "number",
+                    description = "Resolution scale 0.5-4. Default: 1. Use 2 for retina but note larger = larger file and may exceed API limits."
+                })).RootElement.Clone()
+            },
+            Required: ["nodeId"]
+        ));
+
+        tools.Add(new ToolDefinition(
+            Name: "design_lookup",
+            Description: "Fetch a specific part of the cached Figma design (created by figma_get_design). Use this INSTEAD of the read tool for the cache file. Fetch any node by exact name, or globalVars (deduped styles), sectionPlan, metrics.",
+            Parameters: new Dictionary<string, JsonElement>
+            {
+                ["nodeName"] = JsonDocument.Parse(JsonSerializer.Serialize(new
+                {
+                    type = "string",
+                    description = "Exact node name to fetch (e.g. 'Header', 'Primary Button'), or 'globalVars' / 'sectionPlan' / 'metrics'"
+                })).RootElement.Clone(),
+                ["maxChars"] = JsonDocument.Parse(JsonSerializer.Serialize(new
+                {
+                    type = "integer",
+                    description = "Max chars to return. Default: 6000. Raise for big subtrees."
+                })).RootElement.Clone()
+            },
+            Required: ["nodeName"]
+        ));
+
+        tools.Add(new ToolDefinition(
+            Name: "design_cache_clear",
+            Description: "Delete the cached Figma design temp file. Call this AFTER the user confirms the design is accurate.",
+            Parameters: new Dictionary<string, JsonElement>(),
             Required: []
         ));
 
@@ -261,6 +312,35 @@ public static class ToolRegistry
                 })).RootElement.Clone()
             },
             Required: ["target", "projectName"]
+        ));
+
+        tools.Add(new ToolDefinition(
+            Name: "verify_design",
+            Description: "Compare rendered output against Figma design via vision model. Builds project, takes screenshot, sends both images to vision model. Returns VERDICT: PASS or VERDICT: FAIL with issues. Auto-iterate max 3 times, then ask user to check the dev server.",
+            Parameters: new Dictionary<string, JsonElement>
+            {
+                ["figmaNodeId"] = JsonDocument.Parse(JsonSerializer.Serialize(new
+                {
+                    type = "string",
+                    description = "The Figma node ID to verify against (from get_selection or get_design_context)"
+                })).RootElement.Clone(),
+                ["componentPath"] = JsonDocument.Parse(JsonSerializer.Serialize(new
+                {
+                    type = "string",
+                    description = "Path to the generated component file(s) to verify (optional, auto-detects if omitted)"
+                })).RootElement.Clone(),
+                ["viewportWidth"] = JsonDocument.Parse(JsonSerializer.Serialize(new
+                {
+                    type = "integer",
+                    description = "Viewport width for screenshot. Default: 1440"
+                })).RootElement.Clone(),
+                ["viewportHeight"] = JsonDocument.Parse(JsonSerializer.Serialize(new
+                {
+                    type = "integer",
+                    description = "Viewport height for screenshot. Default: 900"
+                })).RootElement.Clone()
+            },
+            Required: ["figmaNodeId"]
         ));
 
         tools.Add(new ToolDefinition(

@@ -16,7 +16,10 @@ public abstract class ProviderBase : IProvider
     };
 
     private static readonly Random Jitter = new();
-    private static readonly HttpClient Client = new();
+    private static readonly HttpClient Client = new()
+    {
+        Timeout = TimeSpan.FromSeconds(300)
+    };
 
     public abstract string Name { get; }
     public abstract ProviderType Type { get; }
@@ -57,6 +60,7 @@ public abstract class ProviderBase : IProvider
     private async Task<HttpResponseMessage> PostAsync(string endpoint, HttpContent content, string? bearerToken, Dictionary<string, string>? extraHeaders, CancellationToken ct)
     {
         var request = new HttpRequestMessage(HttpMethod.Post, endpoint) { Content = content };
+        request.Headers.UserAgent.TryParseAdd("opencode/0.1.0");
         if (!string.IsNullOrWhiteSpace(bearerToken))
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", bearerToken);
         if (extraHeaders is not null)
@@ -122,44 +126,44 @@ public abstract class ProviderBase : IProvider
             if (attempt == 0)
                 await RateLimiter.ThrottleAsync();
 
-            var msgs = new List<object>();
+            var msgs = new List<Dictionary<string, object?>>();
             foreach (var msg in messages)
             {
+                var m = new Dictionary<string, object?>
+                {
+                    ["role"] = msg.Role
+                };
+
                 if (msg.ToolCalls is not null && msg.ToolCalls.Count > 0)
                 {
-                    msgs.Add(new
+                    m["tool_calls"] = msg.ToolCalls.Select(tc => new
                     {
-                        role = msg.Role,
-                        content = msg.Content,
-                        tool_calls = msg.ToolCalls.Select(tc => new
+                        id = tc.Id,
+                        type = "function",
+                        function = new
                         {
-                            id = tc.Id,
-                            type = "function",
-                            function = new
-                            {
-                                name = tc.Name,
-                                arguments = tc.Arguments
-                            }
-                        }).ToArray()
-                    });
+                            name = tc.Name,
+                            arguments = tc.Arguments
+                        }
+                    }).ToArray();
                 }
-                else if (msg.ToolCallId is not null)
+
+                if (msg.ToolCallId is not null)
+                    m["tool_call_id"] = msg.ToolCallId;
+
+                if (msg.ContentBlocks is { Count: > 0 })
                 {
-                    msgs.Add(new
-                    {
-                        role = msg.Role,
-                        tool_call_id = msg.ToolCallId,
-                        content = msg.Content
-                    });
+                    m["content"] = msg.ContentBlocks.Select<ContentBlock, object>(cb => cb.Type == "image"
+                        ? new { type = "image_url", image_url = new { url = cb.ImageData } }
+                        : new { type = "text", text = cb.Text ?? "" }
+                    ).ToArray();
                 }
                 else
                 {
-                    msgs.Add(new
-                    {
-                        role = msg.Role,
-                        content = msg.Content
-                    });
+                    m["content"] = msg.Content;
                 }
+
+                msgs.Add(m);
             }
 
             var body = new Dictionary<string, object?>
@@ -209,10 +213,22 @@ public abstract class ProviderBase : IProvider
             {
                 int delayMs;
                 string? remaining = null;
-                if (response.Headers.TryGetValues("Retry-After", out var retryValues)
-                    && int.TryParse(retryValues.FirstOrDefault(), out int retrySeconds))
+                int retryAfterSeconds = 0;
+                bool hasRetryAfter = response.Headers.TryGetValues("Retry-After", out var retryValues)
+                    && int.TryParse(retryValues.FirstOrDefault(), out retryAfterSeconds);
+
+                const int maxRetryWaitSeconds = 60;
+                if (hasRetryAfter && retryAfterSeconds > maxRetryWaitSeconds)
                 {
-                    delayMs = retrySeconds * 1000 + Jitter.Next(0, 1000);
+                    Console.Error.WriteLine($"  [429] Rate limit requires waiting {retryAfterSeconds}s. Aborting to avoid blocking the session.");
+                    string abortBody = await response.Content.ReadAsStringAsync(ct);
+                    string abortMsg = abortBody.Length > 200 ? abortBody[..200] + "..." : abortBody;
+                    return new ChatResponse($"HTTP 429 (rate limit exhausted, retry in {retryAfterSeconds}s): {abortMsg}", null);
+                }
+
+                if (hasRetryAfter)
+                {
+                    delayMs = retryAfterSeconds * 1000 + Jitter.Next(0, 1000);
                 }
                 else
                 {
@@ -368,6 +384,28 @@ public abstract class ProviderBase : IProvider
 
                 if (msg.Role == "tool")
                 {
+                    object toolContent;
+                    if (msg.ContentBlocks is { Count: > 0 })
+                    {
+                        toolContent = msg.ContentBlocks.Select(cb => cb.Type == "image"
+                            ? (object)new
+                            {
+                                type = "image",
+                                source = new
+                                {
+                                    type = "base64",
+                                    media_type = cb.MimeType ?? "image/png",
+                                    data = StripDataUrlPrefix(cb.ImageData ?? "")
+                                }
+                            }
+                            : (object)new { type = "text", text = cb.Text ?? "" }
+                        ).ToArray();
+                    }
+                    else
+                    {
+                        toolContent = msg.Content ?? "";
+                    }
+
                     anthropicMessages.Add(new
                     {
                         role = "user",
@@ -377,7 +415,7 @@ public abstract class ProviderBase : IProvider
                             {
                                 type = "tool_result",
                                 tool_use_id = msg.ToolCallId,
-                                content = msg.Content
+                                content = toolContent
                             }
                         }
                     });
@@ -385,8 +423,29 @@ public abstract class ProviderBase : IProvider
                 else if (msg.ToolCalls is { Count: > 0 })
                 {
                     var blocks = new List<object>();
-                    if (!string.IsNullOrWhiteSpace(msg.Content))
+                    if (msg.ContentBlocks is { Count: > 0 })
+                    {
+                        foreach (var cb in msg.ContentBlocks)
+                        {
+                            if (cb.Type == "image")
+                                blocks.Add(new
+                                {
+                                    type = "image",
+                                    source = new
+                                    {
+                                        type = "base64",
+                                        media_type = cb.MimeType ?? "image/png",
+                                        data = StripDataUrlPrefix(cb.ImageData ?? "")
+                                    }
+                                });
+                            else
+                                blocks.Add(new { type = "text", text = cb.Text ?? "" });
+                        }
+                    }
+                    else if (!string.IsNullOrWhiteSpace(msg.Content))
+                    {
                         blocks.Add(new { type = "text", text = msg.Content });
+                    }
                     foreach (var tc in msg.ToolCalls)
                     {
                         blocks.Add(new
@@ -401,10 +460,32 @@ public abstract class ProviderBase : IProvider
                 }
                 else
                 {
+                    object contentBlocks;
+                    if (msg.ContentBlocks is { Count: > 0 })
+                    {
+                        contentBlocks = msg.ContentBlocks.Select(cb => cb.Type == "image"
+                            ? (object)new
+                            {
+                                type = "image",
+                                source = new
+                                {
+                                    type = "base64",
+                                    media_type = cb.MimeType ?? "image/png",
+                                    data = StripDataUrlPrefix(cb.ImageData ?? "")
+                                }
+                            }
+                            : (object)new { type = "text", text = cb.Text ?? "" }
+                        ).ToArray();
+                    }
+                    else
+                    {
+                        contentBlocks = new[] { new { type = "text", text = msg.Content ?? "" } };
+                    }
+
                     anthropicMessages.Add(new
                     {
                         role = msg.Role,
-                        content = new[] { new { type = "text", text = msg.Content ?? "" } }
+                        content = contentBlocks
                     });
                 }
             }
@@ -601,6 +682,17 @@ public abstract class ProviderBase : IProvider
                         if (match is not null)
                             funcName = match.Name;
                     }
+
+                    object functionResponseContent;
+                    if (msg.ContentBlocks is { Count: > 0 })
+                    {
+                        functionResponseContent = msg.ContentBlocks;
+                    }
+                    else
+                    {
+                        functionResponseContent = new { response = msg.Content ?? "" };
+                    }
+
                     contents.Add(new
                     {
                         role = "user",
@@ -611,7 +703,7 @@ public abstract class ProviderBase : IProvider
                                 functionResponse = new
                                 {
                                     name = funcName,
-                                    response = new { response = msg.Content ?? "" }
+                                    response = functionResponseContent
                                 }
                             }
                         }
@@ -620,8 +712,27 @@ public abstract class ProviderBase : IProvider
                 else if (msg.ToolCalls is { Count: > 0 })
                 {
                     var geminiParts = new List<object>();
-                    if (!string.IsNullOrWhiteSpace(msg.Content))
+                    if (msg.ContentBlocks is { Count: > 0 })
+                    {
+                        foreach (var cb in msg.ContentBlocks)
+                        {
+                            if (cb.Type == "image")
+                                geminiParts.Add(new
+                                {
+                                    inlineData = new
+                                    {
+                                        mimeType = cb.MimeType ?? "image/png",
+                                        data = StripDataUrlPrefix(cb.ImageData ?? "")
+                                    }
+                                });
+                            else
+                                geminiParts.Add(new { text = cb.Text ?? "" });
+                        }
+                    }
+                    else if (!string.IsNullOrWhiteSpace(msg.Content))
+                    {
                         geminiParts.Add(new { text = msg.Content });
+                    }
                     foreach (var tc in msg.ToolCalls)
                     {
                         geminiParts.Add(new
@@ -637,10 +748,30 @@ public abstract class ProviderBase : IProvider
                 }
                 else
                 {
+                    object contentParts;
+                    if (msg.ContentBlocks is { Count: > 0 })
+                    {
+                        contentParts = msg.ContentBlocks.Select<ContentBlock, object>(cb => cb.Type == "image"
+                            ? new
+                            {
+                                inlineData = new
+                                {
+                                    mimeType = cb.MimeType ?? "image/png",
+                                    data = StripDataUrlPrefix(cb.ImageData ?? "")
+                                }
+                            }
+                            : new { text = cb.Text ?? "" }
+                        ).ToArray();
+                    }
+                    else
+                    {
+                        contentParts = new[] { new { text = msg.Content ?? "" } };
+                    }
+
                     contents.Add(new
                     {
                         role = geminiRole,
-                        parts = new[] { new { text = msg.Content ?? "" } }
+                        parts = contentParts
                     });
                 }
             }
@@ -767,5 +898,12 @@ public abstract class ProviderBase : IProvider
 
             return new ChatResponse(textContent, toolCalls, promptTokens, completionTokens);
         }
+    }
+
+    protected static string StripDataUrlPrefix(string data)
+    {
+        if (data is null) return "";
+        int comma = data.IndexOf(',');
+        return comma >= 0 ? data[(comma + 1)..] : data;
     }
 }

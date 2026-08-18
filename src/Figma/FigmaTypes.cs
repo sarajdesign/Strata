@@ -49,6 +49,7 @@ public record SerializedAutoLayout
 public record SerializedPaint
 {
     public string Type { get; set; } = "SOLID";
+    public bool Visible { get; set; } = true;
     public double? Opacity { get; set; }
     public string? Color { get; set; }
     public IReadOnlyList<SerializedGradientStop>? GradientStops { get; set; }

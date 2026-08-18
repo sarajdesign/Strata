@@ -37,7 +37,7 @@ public sealed class SvelteAdapter : BaseAdapter
             "\n  }," +
             "\n  \"dependencies\": {}," +
             "\n  \"devDependencies\": {" +
-            "\n    \"@sveltejs/vite-plugin-svelte\": \"^4.0.0\"," +
+            "\n    \"@sveltejs/vite-plugin-svelte\": \"^5.0.0\"," +
             "\n    \"svelte\": \"^5.0.0\"," +
             "\n    \"svelte-check\": \"^4.0.0\"," +
             "\n    \"typescript\": \"^5.6.0\"," +

@@ -65,3 +65,4 @@ node_modules/
 # Upstream references (not part of StudioCLI source)
 figwright-main/
 figwright-plugin-*/
+FIGMA_MCP_SKILLS/

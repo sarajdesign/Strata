@@ -38,9 +38,12 @@ public sealed class ProviderCommand : ICommand
             case "prompt-tier":
                 return SetPromptTier(args.Skip(1).ToArray());
 
+            case "vision":
+                return ConfigureVision(args.Skip(1).ToArray());
+
             default:
                 Console.WriteLine($"Unknown provider subcommand '{args[0]}'.");
-                Console.WriteLine("Usage: provider [list|config|reset|check|models|prompt-tier]");
+                Console.WriteLine("Usage: provider [list|config|reset|check|models|prompt-tier|vision]");
                 return true;
         }
     }
@@ -595,6 +598,7 @@ public sealed class ProviderCommand : ICommand
         catch { }
 
         using var client = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
+        client.DefaultRequestHeaders.UserAgent.TryParseAdd("opencode/0.1.0");
         if (!string.IsNullOrWhiteSpace(apiKey))
             client.DefaultRequestHeaders.Authorization =
                 new System.Net.Http.Headers.AuthenticationHeaderValue("Bearer", apiKey);
@@ -677,6 +681,189 @@ public sealed class ProviderCommand : ICommand
         ProjectWorkspace.SelectedPromptTier = tier;
         ProjectWorkspace.SaveWorkspace();
         Console.WriteLine($"Prompt tier set to '{tier}'.");
+        return true;
+    }
+
+    private static bool ConfigureVision(string[] args)
+    {
+        if (args.Length == 0 || args[0].ToLowerInvariant() == "status")
+        {
+            PrintVisionStatus();
+            return true;
+        }
+
+        if (args[0].ToLowerInvariant() == "reset")
+        {
+            return ResetVision();
+        }
+
+        bool isConfig = args[0].ToLowerInvariant() == "config";
+
+        if (!isConfig && args[0].ToLowerInvariant() != "config")
+        {
+            Console.WriteLine("Usage: provider vision [status|config|reset]");
+            return true;
+        }
+
+        Console.WriteLine("Vision Provider Configuration");
+        Console.WriteLine("----------------------------");
+        Console.WriteLine("Press Esc to abort.");
+        Console.WriteLine();
+
+        // Step 1: Select vision provider
+        Console.WriteLine("Step 1: Select Vision Provider");
+        Console.WriteLine("Enter a number, type to search, or press Enter for default.");
+        var visionProviders = new List<string> { "Gemini", "OpenAI", "Custom" };
+        string? currentVp = ProjectWorkspace.SelectedVisionProvider;
+        string currentDisplay = currentVp switch
+        {
+            "gemini" => "Gemini",
+            "openai" => "OpenAI",
+            _ => currentVp ?? "Gemini"
+        };
+        string? picked = ConsoleInput.SelectFromList(visionProviders, currentDisplay, "Provider > ");
+        if (picked is null) return true;
+
+        string selectedProvider = picked.ToLowerInvariant() switch
+        {
+            "gemini" => "gemini",
+            "openai" => "openai",
+            _ => "custom"
+        };
+        ProjectWorkspace.SelectedVisionProvider = selectedProvider;
+        Console.WriteLine($"Selected {picked}.");
+        Console.WriteLine();
+
+        // Step 2: Model
+        Console.WriteLine("Step 2: Vision Model");
+        string defaultModel = selectedProvider switch
+        {
+            "gemini" => "gemini-3.5-flash",
+            "openai" => "gpt-4o-mini",
+            _ => ""
+        };
+        string currentModel = ProjectWorkspace.SelectedVisionModel ?? defaultModel;
+        Console.Write($"Model ({currentModel}) > ");
+        string? modelInput = ConsoleInput.ReadLineOrAbort();
+        if (modelInput is null) return true;
+        string modelTrimmed = modelInput.Trim();
+        if (modelTrimmed.Length > 0)
+        {
+            ProjectWorkspace.SelectedVisionModel = modelTrimmed;
+            Console.WriteLine($"Model set to {modelTrimmed}.");
+        }
+        else
+        {
+            ProjectWorkspace.SelectedVisionModel = currentModel;
+            Console.WriteLine($"Using {currentModel}.");
+        }
+        Console.WriteLine();
+
+        // Step 3: Endpoint (custom only)
+        if (selectedProvider == "custom")
+        {
+            Console.WriteLine("Step 3: API Endpoint");
+            string currentEndpoint = ProjectWorkspace.SelectedVisionEndpoint ?? "https://api.openai.com/v1/chat/completions";
+            Console.Write($"Endpoint ({currentEndpoint}) > ");
+            string? endpointInput = ConsoleInput.ReadLineOrAbort();
+            if (endpointInput is null) return true;
+            string endpointTrimmed = endpointInput.Trim();
+            if (endpointTrimmed.Length > 0)
+            {
+                ProjectWorkspace.SelectedVisionEndpoint = endpointTrimmed;
+                Console.WriteLine($"Endpoint set to {endpointTrimmed}.");
+            }
+            else
+            {
+                Console.WriteLine($"Using {currentEndpoint}.");
+            }
+            Console.WriteLine();
+        }
+        else
+        {
+            ProjectWorkspace.SelectedVisionEndpoint = null;
+        }
+
+        // Step final: API Key
+        Console.WriteLine($"Step {(selectedProvider == "custom" ? 4 : 3)}: API Key");
+        string envVar = selectedProvider switch
+        {
+            "gemini" => "GEMINI_API_KEY",
+            "openai" => "OPENAI_API_KEY",
+            _ => "STUDIO_VISION_API_KEY"
+        };
+        bool hasKey = !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(envVar));
+        Console.WriteLine(hasKey ? "API key is currently set." : "API key is not set.");
+        Console.Write($"API Key (leave empty to keep current) [{envVar}] > ");
+        string? keyInput = ConsoleInput.ReadLineOrAbort();
+        if (keyInput is null) return true;
+        string keyTrimmed = keyInput.Trim();
+        if (keyTrimmed.Length > 0)
+        {
+            DotEnv.Set(envVar, keyTrimmed);
+            Console.WriteLine("API key saved.");
+        }
+        else
+        {
+            Console.WriteLine(hasKey ? "API key unchanged." : "No API key set.");
+        }
+        Console.WriteLine();
+
+        ProjectWorkspace.SaveWorkspace();
+        Console.WriteLine("Vision configuration saved.\n");
+
+        // Verification
+        Console.Write("Checking API key... ");
+        string? verifyKey = Environment.GetEnvironmentVariable(envVar);
+        Console.WriteLine(!string.IsNullOrWhiteSpace(verifyKey) ? "OK" : "not set (vision will not work)");
+
+        return true;
+    }
+
+    private static void PrintVisionStatus()
+    {
+        Console.WriteLine("Vision Provider");
+        Console.WriteLine("---------------");
+
+        string? provider = ProjectWorkspace.SelectedVisionProvider;
+        if (string.IsNullOrWhiteSpace(provider))
+        {
+            Console.WriteLine("Not configured (uses Gemini / GEMINI_API_KEY by default)");
+            return;
+        }
+
+        string displayName = provider switch
+        {
+            "gemini" => "Gemini",
+            "openai" => "OpenAI",
+            _ => ProjectWorkspace.SelectedVisionProvider ?? "custom"
+        };
+        string model = ProjectWorkspace.SelectedVisionModel ?? "default";
+        string endpoint = ProjectWorkspace.SelectedVisionEndpoint ?? "(auto)";
+        string envVar = provider switch
+        {
+            "gemini" => "GEMINI_API_KEY",
+            "openai" => "OPENAI_API_KEY",
+            _ => "STUDIO_VISION_API_KEY"
+        };
+        string keyStatus = !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(envVar)) ? "set" : "not set";
+
+        Console.WriteLine($"Provider : {displayName}");
+        Console.WriteLine($"Model    : {model}");
+        Console.WriteLine($"Endpoint : {endpoint}");
+        Console.WriteLine($"API Key  : {keyStatus}");
+
+        Console.WriteLine();
+        Console.WriteLine("Run \"provider vision config\" to configure.");
+    }
+
+    private static bool ResetVision()
+    {
+        ProjectWorkspace.SelectedVisionProvider = null;
+        ProjectWorkspace.SelectedVisionModel = null;
+        ProjectWorkspace.SelectedVisionEndpoint = null;
+        ProjectWorkspace.SaveWorkspace();
+        Console.WriteLine("Vision configuration reset to defaults (Gemini / gemini-3.5-flash).");
         return true;
     }
 

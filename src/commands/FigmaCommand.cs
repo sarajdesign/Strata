@@ -105,9 +105,11 @@ public sealed class FigmaCommand : Studio.ICommand
         {
             Console.WriteLine("Usage: figma call <tool> [jsonArgs]");
             Console.WriteLine("Tools: ping, get_selection, get_document, get_metadata, get_styles,");
-            Console.WriteLine("       get_variable_defs, get_local_components, get_design_context");
+            Console.WriteLine("       get_variable_defs, get_local_components, get_design_context,");
+            Console.WriteLine("       render_image, get_node");
             Console.WriteLine("Example: figma call get_metadata");
             Console.WriteLine("Example: figma call get_design_context {\"detail\":\"compact\"}");
+            Console.WriteLine("Example: figma call render_image {\"nodeId\":\"1:2\",\"format\":\"png\",\"scale\":1}");
             Console.WriteLine("Example: figma call get_selection");
             return true;
         }
@@ -126,7 +128,8 @@ public sealed class FigmaCommand : Studio.ICommand
         }
 
         Console.WriteLine($"Calling '{toolName}' on Figma plugin...");
-        var result = Figma.FigmaBridge.SendToolRequest(toolName, jsonArgs, 10);
+        int toolTimeout = toolName == "render_image" ? 30 : 10;
+        var result = Figma.FigmaBridge.SendToolRequest(toolName, jsonArgs, toolTimeout);
 
         if (result is null)
         {

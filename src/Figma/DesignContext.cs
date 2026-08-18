@@ -328,7 +328,7 @@ public static class DesignContextProcessor
     {
         if (paint.Type == "SOLID" && paint.Color is not null)
         {
-            return new { type = "SOLID", color = paint.Color, opacity = paint.Opacity };
+            return new { type = "SOLID", color = paint.Color, opacity = paint.Opacity, visible = paint.Visible };
         }
 
         return new
@@ -336,6 +336,7 @@ public static class DesignContextProcessor
             type = paint.Type,
             color = paint.Color,
             opacity = paint.Opacity,
+            visible = paint.Visible,
             gradientStops = paint.GradientStops,
             scaleMode = paint.ScaleMode,
             imageRef = paint.ImageRef,

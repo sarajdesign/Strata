@@ -30,6 +30,10 @@ public static class ToolExecutor
                 "figma_get_selection" => ExecuteFigmaGetSelection(call.Arguments),
                 "figma_get_design_context" => ExecuteFigmaGetDesignContext(call.Arguments),
                 "figma_get_design" => ExecuteFigmaGetDesign(call.Arguments),
+                "design_lookup" => ExecuteDesignLookup(call.Arguments),
+                "design_cache_clear" => ExecuteDesignCacheClear(call.Arguments),
+                "figma_get_design_image" => ExecuteFigmaGetDesignImage(call.Arguments),
+                "verify_design" => ExecuteVerifyDesign(call.Arguments),
                 "search_decisions" => ExecuteSearchDecisions(call.Arguments),
                 "request_decision" => ExecuteRequestDecision(call.Arguments),
                 "adapter_info" => ExecuteAdapterInfo(call.Arguments),
@@ -166,11 +170,13 @@ public static class ToolExecutor
                 Arguments = $"-NoProfile -Command \"{command.Replace("\"", "\\\"")}\"",
                 WorkingDirectory = ProjectWorkspace.SelectedProjectDirectory ?? ProjectWorkspace.RootDirectory,
                 UseShellExecute = false,
-                CreateNoWindow = true
+                CreateNoWindow = true,
+                RedirectStandardInput = true
             };
 
             var process = new Process { StartInfo = psi, EnableRaisingEvents = true };
             process.Start();
+            process.StandardInput.Close();
             BackgroundPids.Add(process.Id);
 
             return $"Background process started (PID: {process.Id}). The server is running — do NOT wait for it to exit, proceed with your next steps.";
@@ -288,7 +294,7 @@ public static class ToolExecutor
             return "ERROR: " + (selection ?? "No selection returned from Figma.");
 
         string? nodeId = null;
-        string detail = "compact";
+        string detail = "full";
         int maxDepth = -1;
 
         if (!string.IsNullOrWhiteSpace(argsJson))
@@ -296,7 +302,7 @@ public static class ToolExecutor
             using var doc = JsonDocument.Parse(argsJson);
             var root = doc.RootElement;
             if (root.TryGetProperty("detail", out var det))
-                detail = det.GetString() ?? "compact";
+                detail = det.GetString() ?? "full";
             if (root.TryGetProperty("maxDepth", out var depth))
                 maxDepth = depth.GetInt32();
         }
@@ -323,15 +329,83 @@ public static class ToolExecutor
         string? designContext = Figma.FigmaBridge.SendToolRequest("get_design_context", jsonArgs);
         if (designContext is null)
             return "ERROR: No design context returned from Figma.";
+        if (!designContext.TrimStart().StartsWith('{'))
+            return "ERROR: " + designContext;
+
+        string designIndex = Figma.DesignCache.Store(designContext);
 
         var result = new Dictionary<string, object?>
         {
             ["status"] = status,
             ["selection"] = selection,
-            ["designContext"] = designContext
+            ["cachePath"] = Figma.DesignCache.CachePath,
+            ["designIndex"] = designIndex
         };
 
         return JsonSerializer.Serialize(result, new JsonSerializerOptions { WriteIndented = true });
+    }
+
+    private static string ExecuteDesignLookup(string argsJson)
+    {
+        string? nodeName = null;
+        int maxChars = 6000;
+
+        if (!string.IsNullOrWhiteSpace(argsJson))
+        {
+            using var doc = JsonDocument.Parse(argsJson);
+            var root = doc.RootElement;
+            if (root.TryGetProperty("nodeName", out var name))
+                nodeName = name.GetString();
+            if (root.TryGetProperty("maxChars", out var chars))
+                maxChars = chars.GetInt32();
+        }
+
+        return Figma.DesignCache.Lookup(nodeName ?? "", maxChars);
+    }
+
+    private static string ExecuteDesignCacheClear(string argsJson)
+    {
+        return Figma.DesignCache.Clear();
+    }
+
+    private static string ExecuteFigmaGetDesignImage(string argsJson)
+    {
+        if (!HasFigmaSession())
+            return "ERROR: No Figma plugin connected. Cannot render image. Tell the user: the Figma plugin must be connected to StudioCLI relay. Ask them to open Figma desktop, launch the StudioCLI plugin, and try again.";
+
+        string? nodeId = null;
+        string format = "png";
+        double scale = 1;
+
+        if (!string.IsNullOrWhiteSpace(argsJson))
+        {
+            using var doc = JsonDocument.Parse(argsJson);
+            var root = doc.RootElement;
+            if (root.TryGetProperty("nodeId", out var nId))
+                nodeId = nId.GetString();
+            if (root.TryGetProperty("format", out var fmt))
+                format = fmt.GetString() ?? "png";
+            if (root.TryGetProperty("scale", out var sc))
+                scale = sc.GetDouble();
+        }
+
+        if (string.IsNullOrWhiteSpace(nodeId))
+            return "ERROR: nodeId is required. Get a node ID from figma_get_selection or figma_get_design_context first.";
+
+        var args = new Dictionary<string, object?>
+        {
+            ["nodeId"] = nodeId,
+            ["format"] = format,
+            ["scale"] = scale
+        };
+        string jsonArgs = JsonSerializer.Serialize(args);
+
+        return Figma.FigmaBridge.SendToolRequest("render_image", jsonArgs, 30) ?? "No data returned from Figma.";
+    }
+
+    private static string ExecuteVerifyDesign(string argsJson)
+    {
+        return VerifyDesignTool.Execute(argsJson);
     }
 
     private static string ExecuteDiscoverSkills(string argsJson)
